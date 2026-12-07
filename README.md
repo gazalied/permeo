@@ -2,7 +2,7 @@
 
 PERMEO is a street-network atlas for Jabodetabek. Its five map layers explore topology, critical connections, directional connectivity, road hierarchy, and structural movement. Users can study the walking or car network, switch between all streets and hierarchy subsets, and reroute the same sample journeys with one street section closed.
 
-[Open the atlas](https://gazalied.github.io/permio/) · [Methodology](METHODOLOGY.md) · [Architecture](ARCHITECTURE.md)
+[Open the atlas](https://gazalied.github.io/permeo/) · [Methodology](METHODOLOGY.md) · [Architecture](ARCHITECTURE.md)
 
 ## Use the atlas
 
@@ -38,6 +38,6 @@ node tools/check-real.mjs
 
 For desktop and touch-viewport browser checks, install Playwright in your test environment, install Chromium with Playwright, then run `node tools/browser-check.cjs http://localhost:8132/ /tmp/permeo-screenshots`. Set `PERMEO_CHROMIUM` to use an existing compatible Chromium binary.
 
-GitHub Pages builds and serves `dist` from `main`. The workflow builds the graph tiles before publishing and archives the real-area verification results. Alpha 0.1 artifacts remain reproducible from commit [f83d209](https://github.com/gazalied/permio/tree/f83d209b5787480d6e71fae222e8a11a8b7bc82f).
+GitHub Pages builds and serves `dist` from `main`. The workflow builds the graph tiles before publishing and archives the real-area verification results. Alpha 0.1 artifacts remain reproducible from commit [f83d209](https://github.com/gazalied/permeo/tree/f83d209b5787480d6e71fae222e8a11a8b7bc82f).
 
 Street graph, context road imagery, and derived OSM databases are © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The downloadable graph database is under `dist/atlas-data` in the published site, indexed by its manifest. Regional administrative context is geoBoundaries IDN ADM2, boundary year 2020, sourced from BPS and WFP/OCHA and distributed under CC BY 3.0 IGO. MapLibre ships with its own license in `dist/vendor`.
