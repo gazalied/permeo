@@ -1,6 +1,8 @@
 name: Publish GitHub Pages
 
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
@@ -11,20 +13,51 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  group: pages-${{ github.event_name == 'pull_request' && github.ref || 'production' }}
   cancel-in-progress: false
 
 jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run graph fixtures
+        run: |
+          node tools/test.mjs
+          node tools/test-atlas.mjs
+          node tools/validate.mjs
+      - name: Build original-node OSM tiles
+        run: |
+          python -m pip install osmium==4.3.2
+          python tools/test-preprocess.py
+          bash tools/fetch-atlas.sh
+          python tools/build-atlas.py .cache/atlas-source/{banten,jakarta,west_java}.osm.pbf
+      - name: Verify real studies
+        run: node tools/check-real.mjs > "${RUNNER_TEMP}/permeo-real-results.json"
+      - name: Archive study verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: permeo-real-studies
+          path: ${{ runner.temp }}/permeo-real-results.json
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
   deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: dist
       - uses: actions/deploy-pages@v5
         id: deployment

@@ -1,45 +1,142 @@
 <!doctype html>
-<html lang="id">
+<html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#111914">
-<title>Permeo · Road System Score</title>
-<link rel="stylesheet" href="./vendor/maplibre-gl.css"><link rel="stylesheet" href="./style.css">
-<link rel="icon" href="./mark.svg" type="image/svg+xml">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="application-name" content="PERMEO 0.2.0">
+  <meta name="theme-color" content="#f7f5ee">
+  <meta name="description" content="Explore street connectivity across Jabodetabek with an interactive OpenStreetMap network atlas.">
+  <title>PERMEO — Street Network Atlas</title>
+  <link rel="icon" href="./mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./vendor/maplibre-gl.css">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.mjs"></script>
 </head>
 <body>
-<header><a href="./" class="brand"><img src="./mark.svg" alt="">Permeo<span>ALPHA 0.1.1</span></a><button id="methodOpen" type="button">Cara hitung <span aria-hidden="true">↗</span></button></header>
-<main>
-<section class="intro"><div class="eyebrow"><span></span> ATLAS JARINGAN JALAN</div><h1>Road System<br>Score<span>.</span></h1><p>Seberapa langsung, terhubung, dan tangguh jaringan jalan mobil Jabodetabek?</p></section>
-<section class="workspace" aria-label="Analisis jaringan">
- <article class="scorecard">
-  <div class="meta"><span>01 / INDEKS JARINGAN</span><span>◎ MOBIL</span></div>
-  <div class="score"><strong id="score">—</strong><span>/ 100</span></div>
-  <div class="score-caption">Jabodetabek</div>
-  <div class="measures">
-   <div><label for="access">Keterhubungan <small>35%</small></label><b id="valAccess">—</b><progress id="access" max="100" value="0"></progress></div>
-   <div><label for="efficiency">Kelangsungan rute <small>40%</small></label><b id="valEfficiency">—</b><progress id="efficiency" max="100" value="0"></progress></div>
-   <div><label for="resilience">Ketahanan ruas <small>25%</small></label><b id="valResilience">—</b><progress id="resilience" max="100" value="0"></progress></div>
-  </div>
-  <div id="status" class="status" role="status">Memuat hasil simulasi…</div>
- </article>
- <article class="mapcard">
-  <div id="map" aria-label="Peta konsentrasi rute mobil Jabodetabek"></div>
-  <div id="mapNote" hidden role="status">Peta interaktif perlu WebGL2. Ringkasan skor tetap tersedia.</div>
-  <div class="maptag"><span></span> <b id="mapMode">KONSENTRASI RUTE</b></div>
-  <div class="legend" id="routeLegend"><div class="ramp"></div><span>Lebih sedikit</span><span>Lebih banyak</span></div>
-  <div class="map-switch" aria-label="Lapisan peta"><button id="viewAnalysis" aria-pressed="true">Analisis</button><button id="viewStreets" aria-pressed="false">Semua jalan</button></div>
-  <button id="resetMap" class="fit" type="button" aria-label="Lihat seluruh Jabodetabek" title="Lihat seluruh Jabodetabek">⌗</button>
- </article>
-</section>
-<section class="details">
- <article><div class="eyebrow">02 / RUAS</div><h2 id="roadTitle">Jelajahi ruas jalan</h2><p id="roadDetail">Ketuk garis berwarna di peta untuk melihat jumlah rute simulasi yang melewatinya.</p></article>
- <article><div class="eyebrow">03 / CAKUPAN</div><h2>Seluruh Jabodetabek</h2><p id="counts">Memuat titik sampel dan jaringan…</p><details><summary>Lihat sebaran titik sampel</summary><div id="coverage"></div></details></article>
-</section>
-</main>
-<footer><span>PERMEO / ALPHA 0.1.1</span><span><a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> · <a href="https://www.geoboundaries.org/">geoBoundaries</a></span></footer>
-<dialog id="method"><div class="meta"><span>METODE / ALPHA 0.1.1</span><form method="dialog"><button aria-label="Tutup">×</button></form></div><h2>Cara membaca skor</h2>
-<p>Indeks ini mengukur struktur jaringan mobil pada sampel titik yang tersebar secara geografis. Setiap pasangan berarah minimal 1 km dihitung satu kali. Rute terpendek ditentukan berdasarkan jarak.</p>
-<dl><dt>35% · Keterhubungan</dt><dd>Persentase pasangan yang punya rute mobil berarah.</dd><dt>40% · Kelangsungan rute</dt><dd>Rata-rata jarak lurus dibagi jarak lewat jalan untuk pasangan yang terhubung.</dd><dt>25% · Ketahanan ruas</dt><dd>Rata-rata persentase perjalanan terhubung yang tetap bisa ditempuh dengan tambahan jarak maksimal 20% ketika satu dari tiga segmen paling banyak dipakai ditutup. Ketiga gangguan diuji sendiri-sendiri, dengan jarak minimal 1,8 km antarsegmen uji.</dd></dl>
-<p>Simulasi memakai arah jalan dan tag akses yang disederhanakan. Larangan belok, waktu, kemacetan, dan permintaan aktual belum dimodelkan. Sampel tidak dibobot menurut populasi. Daerah tanpa titik yang lolos tidak menyumbang perjalanan ke skor. Rute dibatasi pada jaringan di dalam wilayah kajian.</p><p>Warna menunjukkan banyaknya <strong>rute simulasi</strong> yang memakai segmen tersebut. Seluruh jaringan mobil yang dianalisis tampil sebagai garis dasar. Lapisan warna menyorot maksimal 16.000 ruas dengan konsentrasi tertinggi.</p><p id="date"></p><p>Batas ADM2: geoBoundaries / BPS, WFP dan OCHA (2020), CC BY 3.0 IGO.</p></dialog>
-<script type="module" src="./app.mjs"></script>
-</body></html>
+  <header class="masthead">
+    <div class="brand"><img src="./mark.svg" width="30" height="30" alt=""><span>PERMEO</span></div>
+    <span class="region">Jabodetabek</span>
+    <form id="search" role="search">
+      <label class="sr-only" for="place">Find a study area or enter latitude, longitude</label>
+      <input id="place" list="locations" placeholder="Find an area" autocomplete="off" required>
+      <datalist id="locations"></datalist>
+      <button type="submit">Go</button>
+    </form>
+    <button id="methodOpen" class="quiet">Method</button>
+  </header>
+  <main id="atlas">
+    <div id="map" aria-label="Interactive street network map"></div>
+    <div class="map-tools">
+      <button id="mapCenter" title="Recenter on study boundary">Recenter</button>
+      <button id="applyArea" title="Analyze a square of the selected size at map center">Use map center</button>
+      <button id="useExtent" title="Analyze the visible map extent">Use view</button>
+    </div>
+    <aside id="panel" aria-label="Street network analysis">
+      <button id="panelToggle" class="panel-toggle" aria-controls="panelBody" aria-expanded="true">
+        <span id="panelTitle">Study area</span><span id="panelArrow" aria-hidden="true">⌄</span>
+      </button>
+      <div id="panelBody">
+        <div class="area-row">
+          <div>
+            <h1 id="areaTitle">Permata Bintaro</h1>
+            <div class="subtle" id="areaCoordinates">Jabodetabek</div>
+          </div>
+          <label class="size"><span class="sr-only">Study side length</span>
+            <select id="size">
+              <option value="1">1 km</option><option value="2.5" selected>2.5 km</option><option value="5">5 km</option>
+              <option value="10">10 km</option><option value="15">15 km</option>
+            </select>
+          </label>
+        </div>
+        <div class="settings">
+          <div class="mode-selector" role="group" aria-label="Travel mode">
+            <button id="walk" type="button" aria-pressed="true">Walk</button>
+            <button id="car" type="button" aria-pressed="false">Car</button>
+          </div>
+          <label class="compact"><span class="sr-only">Road network subset</span>
+            <select id="subset"><option value="all">All streets</option><option value="major">Major roads</option><option value="local">Local streets</option></select>
+          </label>
+        </div>
+        <label class="check" id="tollSetting" hidden><input id="tolls" type="checkbox" checked> Include tagged toll roads</label>
+        <div class="layer-row">
+          <label for="layer">Map layer</label>
+          <select id="layer">
+            <option value="topology">Topology</option><option value="dependency">Dependency</option>
+            <option value="direction">Directional connectivity</option><option value="hierarchy">Road hierarchy</option>
+            <option value="movement">Structural movement</option>
+          </select>
+        </div>
+        <div id="legend" class="legend" aria-label="Map legend"></div>
+        <div class="status-row">
+          <div id="status" role="status" aria-live="polite">Opening map…</div>
+          <button id="cancel" hidden>Cancel</button>
+        </div>
+        <progress id="progress" max="1" hidden></progress>
+        <section id="results" aria-labelledby="resultsTitle">
+          <h2 id="resultsTitle">Analysis</h2>
+          <div id="overview"></div>
+          <div id="directions" hidden>
+            <div class="layer-row">
+              <label for="band">Straight-line range</label>
+              <select id="band">
+                <option value="0">0.25–0.75 km</option><option value="1">0.75–1.5 km</option>
+                <option value="2" selected>1.5–3.5 km</option><option value="3">3.5–6.5 km</option>
+                <option value="4">6.5–11 km</option><option value="5">11 km and above</option>
+              </select>
+            </div>
+            <div id="axisComparison"></div>
+            <table id="directionTable">
+              <caption class="sr-only">Directional routing results. Select a bearing to show its origin–destination lines.</caption>
+              <thead><tr><th scope="col">Bearing</th><th scope="col">Reach</th><th scope="col">Direct</th><th scope="col">Median ×</th><th scope="col">P90 ×</th></tr></thead>
+              <tbody></tbody>
+            </table>
+            <p id="bearingDetail" class="subtle"></p>
+          </div>
+          <div id="movement" hidden></div>
+        </section>
+        <section id="selection">
+          <div class="section-header"><h2 id="selectionTitle">Inspect a street</h2><button id="clearSelection" class="quiet" hidden>Clear</button></div>
+          <div id="selectionText" class="subtle">Select a road or junction on the map.</div>
+          <div id="dependencyTools" hidden>
+            <div id="sideValues"></div>
+            <label for="side">Highlight side</label>
+            <select id="side"><option value="0">Side A</option><option value="1">Side B</option></select>
+          </div>
+          <div class="actions">
+            <button id="component" hidden>Show component</button>
+            <button id="startClosure" hidden>Test closure</button>
+          </div>
+        </section>
+        <section id="scenario" hidden>
+          <div class="section-header"><h2>Closure scenario</h2><button id="resetScenario" class="quiet">Reset</button></div>
+          <p id="closedRoad"></p>
+          <div id="closureResults"></div>
+        </section>
+        <details id="settingsDetail">
+          <summary>Sampling and data</summary>
+          <div class="layer-row">
+            <label for="grid">OD grid</label>
+            <select id="grid"><option value="5">5 × 5</option><option value="7" selected>7 × 7</option><option value="9">9 × 9</option></select>
+          </div>
+          <p id="source" class="subtle"></p>
+          <p class="subtle">Solid outline: reporting area. Dashed outline: analysis context. Gray streets outside the area provide map context.</p>
+          <a href="./atlas-data/index.json">Dataset manifest</a>
+        </details>
+      </div>
+    </aside>
+    <div id="mapKey" aria-hidden="true"><span class="line-key"></span> Study area</div>
+    <noscript>This interactive map requires JavaScript.</noscript>
+  </main>
+  <dialog id="method">
+    <div class="section-header"><h2>How PERMEO measures a network</h2><button id="methodClose" aria-label="Close method">Close</button></div>
+    <dl>
+      <dt>Topology</dt><dd>Street connections within the selected access mode, ignoring one-way directions for this layer. A cycle offers an alternate connection in that graph. A cut connection has no alternative inside the working graph. A terminal branch ends away from the context edge.</dd>
+      <dt>Dependency</dt><dd>Close a road section to inspect both sides. If only one side reaches the context edge, PERMEO highlights the other. Otherwise it starts with the side with less mapped street length.</dd>
+      <dt>Directions and movement</dt><dd>A regular geographic grid is snapped to eligible streets. Ordered pairs at least 250 m apart are routed by shortest distance. Directness divides straight-line distance by route distance. Circuity is the inverse. Movement shows the load from one deterministic shortest path per reachable pair.</dd>
+      <dt>Access and boundaries</dt><dd>Results reflect mapped OSM access, one-way and barrier rules for the chosen mode. Unmarked access, turn restrictions, temporary and conditional access, missing crossings, and routes outside the dashed boundary can change the results. Treat both-side frontier cuts as uncertain.</dd>
+      <dt>Hierarchy</dt><dd>OSM motorway through tertiary classes and their links form the major-road subset. Switch to it to calculate continuity and routing on that subset.</dd>
+    </dl>
+    <a href="https://github.com/gazalied/permio/blob/main/METHODOLOGY.md">Full methodology and source references</a>
+  </dialog>
+</body>
+</html>
