@@ -3,7 +3,7 @@ export function meters(a,b){
  const p=(b[1]-a[1])*rad,q=(b[0]-a[0])*rad;
  return 6371008.8*Math.hypot(p,q*Math.cos((a[1]+b[1])*rad/2));
 }
-class Heap {
+export class Heap {
  constructor(){this.ids=[];this.keys=[];this.size=0;}
  put(x,c){const a=this.ids,k=this.keys;let i=this.size++;while(i){const p=(i-1)>>1;if(k[p]<=c)break;a[i]=a[p];k[i]=k[p];i=p;}a[i]=x;k[i]=c;}
  pop(){const a=this.ids,k=this.keys;this.node=a[0];this.cost=k[0];const end=--this.size;if(end){let i=0,x=a[end],c=k[end];while(i*2+1<end){let j=i*2+1;if(j+1<end&&k[j+1]<k[j])j++;if(k[j]>=c)break;a[i]=a[j];k[i]=k[j];i=j;}a[i]=x;k[i]=c;}}
