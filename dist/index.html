@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#111914">
+<title>Permeo · Road System Score</title>
+<link rel="stylesheet" href="./vendor/maplibre-gl.css"><link rel="stylesheet" href="./style.css">
+<link rel="icon" href="./mark.svg" type="image/svg+xml">
+</head>
+<body>
+<header><a href="./" class="brand"><img src="./mark.svg" alt="">Permeo<span>ALPHA 0.1.1</span></a><button id="methodOpen" type="button">Cara hitung <span aria-hidden="true">↗</span></button></header>
+<main>
+<section class="intro"><div class="eyebrow"><span></span> ATLAS JARINGAN JALAN</div><h1>Road System<br>Score<span>.</span></h1><p>Seberapa langsung, terhubung, dan tangguh jaringan jalan mobil Jabodetabek?</p></section>
+<section class="workspace" aria-label="Analisis jaringan">
+ <article class="scorecard">
+  <div class="meta"><span>01 / INDEKS JARINGAN</span><span>◎ MOBIL</span></div>
+  <div class="score"><strong id="score">—</strong><span>/ 100</span></div>
+  <div class="score-caption">Jabodetabek</div>
+  <div class="measures">
+   <div><label for="access">Keterhubungan <small>35%</small></label><b id="valAccess">—</b><progress id="access" max="100" value="0"></progress></div>
+   <div><label for="efficiency">Kelangsungan rute <small>40%</small></label><b id="valEfficiency">—</b><progress id="efficiency" max="100" value="0"></progress></div>
+   <div><label for="resilience">Ketahanan ruas <small>25%</small></label><b id="valResilience">—</b><progress id="resilience" max="100" value="0"></progress></div>
+  </div>
+  <div id="status" class="status" role="status">Memuat hasil simulasi…</div>
+ </article>
+ <article class="mapcard">
+  <div id="map" aria-label="Peta konsentrasi rute mobil Jabodetabek"></div>
+  <div id="mapNote" hidden role="status">Peta interaktif perlu WebGL2. Ringkasan skor tetap tersedia.</div>
+  <div class="maptag"><span></span> <b id="mapMode">KONSENTRASI RUTE</b></div>
+  <div class="legend" id="routeLegend"><div class="ramp"></div><span>Lebih sedikit</span><span>Lebih banyak</span></div>
+  <div class="map-switch" aria-label="Lapisan peta"><button id="viewAnalysis" aria-pressed="true">Analisis</button><button id="viewStreets" aria-pressed="false">Semua jalan</button></div>
+  <button id="resetMap" class="fit" type="button" aria-label="Lihat seluruh Jabodetabek" title="Lihat seluruh Jabodetabek">⌗</button>
+ </article>
+</section>
+<section class="details">
+ <article><div class="eyebrow">02 / RUAS</div><h2 id="roadTitle">Jelajahi ruas jalan</h2><p id="roadDetail">Ketuk garis berwarna di peta untuk melihat jumlah rute simulasi yang melewatinya.</p></article>
+ <article><div class="eyebrow">03 / CAKUPAN</div><h2>Seluruh Jabodetabek</h2><p id="counts">Memuat titik sampel dan jaringan…</p><details><summary>Lihat sebaran titik sampel</summary><div id="coverage"></div></details></article>
+</section>
+</main>
+<footer><span>PERMEO / ALPHA 0.1.1</span><span><a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> · <a href="https://www.geoboundaries.org/">geoBoundaries</a></span></footer>
+<dialog id="method"><div class="meta"><span>METODE / ALPHA 0.1.1</span><form method="dialog"><button aria-label="Tutup">×</button></form></div><h2>Cara membaca skor</h2>
+<p>Indeks ini mengukur struktur jaringan mobil pada sampel titik yang tersebar secara geografis. Setiap pasangan berarah minimal 1 km dihitung satu kali. Rute terpendek ditentukan berdasarkan jarak.</p>
+<dl><dt>35% · Keterhubungan</dt><dd>Persentase pasangan yang punya rute mobil berarah.</dd><dt>40% · Kelangsungan rute</dt><dd>Rata-rata jarak lurus dibagi jarak lewat jalan untuk pasangan yang terhubung.</dd><dt>25% · Ketahanan ruas</dt><dd>Rata-rata persentase perjalanan terhubung yang tetap bisa ditempuh dengan tambahan jarak maksimal 20% ketika satu dari tiga segmen paling banyak dipakai ditutup. Ketiga gangguan diuji sendiri-sendiri, dengan jarak minimal 1,8 km antarsegmen uji.</dd></dl>
+<p>Simulasi memakai arah jalan dan tag akses yang disederhanakan. Larangan belok, waktu, kemacetan, dan permintaan aktual belum dimodelkan. Sampel tidak dibobot menurut populasi. Daerah tanpa titik yang lolos tidak menyumbang perjalanan ke skor. Rute dibatasi pada jaringan di dalam wilayah kajian.</p><p>Warna menunjukkan banyaknya <strong>rute simulasi</strong> yang memakai segmen tersebut. Seluruh jaringan mobil yang dianalisis tampil sebagai garis dasar. Lapisan warna menyorot maksimal 16.000 ruas dengan konsentrasi tertinggi.</p><p id="date"></p><p>Batas ADM2: geoBoundaries / BPS, WFP dan OCHA (2020), CC BY 3.0 IGO.</p></dialog>
+<script type="module" src="./app.mjs"></script>
+</body></html>

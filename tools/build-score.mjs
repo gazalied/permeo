@@ -1,0 +1,13 @@
+import fs from 'node:fs';
+import {gunzipSync,gzipSync} from 'node:zlib';
+import {scoreNetwork,contractNetwork} from '../dist/engine.mjs';
+const path=name=>new URL('../dist/'+name,import.meta.url);
+const data=JSON.parse(gunzipSync(fs.readFileSync(new URL('../.cache/graph.json.gz',import.meta.url))));
+const smaller=contractNetwork(data);console.error('Sections:',smaller.edges.length,'nodes:',smaller.nodes.length);
+let step=-1;
+const r=scoreNetwork(smaller,x=>{let p=Math.floor(x*10)*10;if(p!==step){step=p;console.error(p+'%');}});
+const {features,...summary}=r;
+Object.assign(summary,{coverage:data.coverage,bounds:data.bounds,stamp:data.stamp,nodeCount:data.nodes.length,segmentCount:data.edges.length,sampleCount:data.samples.length,top:features.at(-1)?.properties.count||1});
+fs.writeFileSync(path('score.json'),JSON.stringify(summary));
+fs.writeFileSync(path('map.json.gz'),gzipSync(JSON.stringify({type:'FeatureCollection',features}),{level:9}));
+console.log(summary);
