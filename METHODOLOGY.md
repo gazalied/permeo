@@ -38,8 +38,26 @@ A closure disables both directed traversals of the selected full section, includ
 
 ## References and release scope
 
-- Barrington-Leigh and Millard-Ball, [A global assessment of street-network sprawl](https://doi.org/10.1371/journal.pone.0210091) (2019), [Global trends toward urban street-network sprawl](https://doi.org/10.1073/pnas.1905232116) (2020), and [papers and supplements](https://cpbl.sci.mcgill.ca/publications/2020-PNAS-sprawl/). Sprawlmap's dendricity and street classifications informed the product question. PERMEO uses its own local cycle, bridge, and frontier rules, with no SNDi or composite score.
+- Barrington-Leigh and Millard-Ball, [A global assessment of street-network sprawl](https://doi.org/10.1371/journal.pone.0223078) (2019), [Global trends toward urban street-network sprawl](https://doi.org/10.1073/pnas.1905232116) (2020), and [papers and supplements](https://cpbl.sci.mcgill.ca/publications/2020-PNAS-sprawl/). The papers use degree, dendricity, circuity, and sinuosity in their global index. PERMEO reports local graph properties and sampled routes separately. Its terminal-branch and frontier rules are specific to this atlas.
 - Boeing, [Urban spatial order](https://doi.org/10.1007/s41109-019-0189-1) (2019). Street-bearing orientation and routed directional performance answer different questions. PERMEO compares routed OD pairs.
-- [Brandes, A Faster Algorithm for Betweenness Centrality](https://doi.org/10.1080/0022250X.2001.9990249) (2001). PERMEO uses sampled path counts with a deterministic route, rather than all shortest paths between every node.
+- [Brandes, A Faster Algorithm for Betweenness Centrality](https://doi.org/10.1080/0022250X.2001.9990249) (2001). PERMEO uses one deterministic path for each sampled OD pair. [Space Syntax angular choice](https://www.spacesyntax.online/term/angular-choice/) uses angular deviation as its route cost.
+
+- Melia, [Filtered and unfiltered permeability](https://uwe-repository.worktribe.com/output/946882/filtered-and-unfiltered-permeability-the-european-and-anglo-saxon-approaches) (2012). Modal projections show how selective access changes network continuity.
+- Jenelius, Petersen and Mattsson, [Importance and exposure in road network vulnerability analysis](https://doi.org/10.1016/j.tra.2005.11.003) (2006). PERMEO applies the single-failure experiment to sampled route distance and reachability.
+
+## Verification windows
+
+The real-data check uses matching 5 × 5 km reporting rectangles, a 7 × 7 grid, and excludes roads tagged as toll routes in car mode. The coordinate pair is latitude, longitude. These are study centers and do not represent district boundaries.
+
+| Preset | Center | Location source |
+| --- | --- | --- |
+| Permata Bintaro, Ciputat | −6.2901821, 106.6991754 | [OSM mapped residential area](https://www.openstreetmap.org/way/1522797292) |
+| Cipete Raya, South Jakarta | −6.27841, 106.79730 | [Cipete Raya MRT](https://www.geonames.org/13405442/cipete-raya-mrt.html) |
+| The Breeze BSD, Sampora | −6.30158, 106.65514 | [The Breeze](https://eatout.id/tempat/food-court-the-breeze-bsd-city-bsd-city) |
+| Pondok Cina, Depok | −6.36906, 106.83208 | [OSM station node](https://www.openstreetmap.org/node/4149398980) |
+
+The atlas lists Jalan Trulek in Pondok Aren as a separate Permata Bintaro preset, using the [Kemenag landmark coordinates](https://simas.kemenag.go.id/profil/masjid/01.6.12.08.03.000097).
+
+## Deferred
 
 Motorcycle routing, added links, multi-edge cuts, building counts, travel-time costs, global data, and whole-city scores are deferred.
