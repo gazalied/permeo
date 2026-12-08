@@ -1,14 +1,14 @@
 import { Heap, meters } from './engine.mjs';
-import { clipSegment, degreesAt, inside } from './atlas-graph.mjs';
+import { clippedReportParts, degreesAt } from './atlas-graph.mjs';
+import { compileRegion, at } from './study-region.mjs';
 
 export const DIRECTIONS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 export const BANDS = [[250, 750], [750, 1500], [1500, 3500], [3500, 6500], [6500, 11000], [11000, Infinity]];
 
-const pointOn = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-
 export function sampleGrid(graph, report, size = 7) {
   if (![5, 7, 9].includes(size)) throw new Error('Choose a 5 × 5, 7 × 7, or 9 × 9 grid.');
-  const [w, s, e, n] = report;
+  const region = compileRegion(report);
+  const [w, s, e, n] = region.bounds;
   const [dx, dy] = degreesAt((s + n) / 2);
   const radius = Math.min(350, Math.min((e - w) * dx, (n - s) * dy) / size * 0.65);
   const candidates = [];
@@ -16,15 +16,21 @@ export function sampleGrid(graph, report, size = 7) {
     if (!edge.reportLength) continue;
     const a = graph.nodes[edge.a].point;
     const b = graph.nodes[edge.b].point;
-    const [low, high] = clipSegment(a, b, report);
-    candidates.push({ id, a, b, low, high });
+    for (const [low, high] of edge.reportParts || clippedReportParts(a, b, region)) {
+      if (high > low) candidates.push({ id, a, b, low, high });
+    }
   }
   const samples = [];
   const taken = new Set();
   let missed = 0;
+  let outside = 0;
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const target = [w + (e - w) * (x + 0.5) / size, s + (n - s) * (y + 0.5) / size];
+      if (!region.contains(target)) {
+        outside++;
+        continue;
+      }
       let best = null;
       let bestSquared = radius * radius + 1e-9;
       for (const { id, a, b, low, high } of candidates) {
@@ -36,7 +42,7 @@ export function sampleGrid(graph, report, size = 7) {
         const squared = (ox + t * vx) ** 2 + (oy + t * vy) ** 2;
         if (squared < bestSquared) {
           bestSquared = squared;
-          best = { edge: id, t, target, point: pointOn(a, b, t), snapMeters: Math.sqrt(squared) };
+          best = { edge: id, t, target, point: at(a, b, t), snapMeters: Math.sqrt(squared) };
         }
       }
       if (!best) {
@@ -54,7 +60,7 @@ export function sampleGrid(graph, report, size = 7) {
       samples.push(best);
     }
   }
-  return { samples, missed, radius, size };
+  return { samples, missed, outside, radius, size };
 }
 
 // Add sample points as virtual routing nodes on the original graph edges.
@@ -107,7 +113,7 @@ export function routingGraph(graph, samples) {
     if (direction & 1) add(a, b, length, id);
     if (direction & 2) add(b, a, length, id);
   });
-  return { offsets, to, edgeId, cost, stops, edgeCount: graph.edges.length };
+  return { offsets, to, edgeId, cost, stops, locations, edgeCount: graph.edges.length };
 }
 
 function shortest(routing, origin, targets, closed) {
@@ -278,8 +284,25 @@ export function compareRoutes(baseline, after) {
 }
 
 export function sampleFeatures(samples, report, statuses = []) {
-  return samples.flatMap((sample, id) => inside(sample.point, report) ? [{
+  const region = compileRegion(report);
+  return samples.flatMap((sample, id) => region.contains(sample.point) ? [{
     type: 'Feature', id, geometry: { type: 'Point', coordinates: sample.point },
     properties: { id, status: statuses[id] || 'sample', snap: Math.round(sample.snapMeters) },
   }] : []);
+}
+
+export function representativeJourney(routing, rows, bearing, closed = new Set()) {
+  const candidates = rows.filter(row => (bearing === null || row.bearing === bearing) && Number.isFinite(row.distance));
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => a.distance / a.straight - b.distance / b.straight || a.i - b.i || a.j - b.j);
+  const row = candidates[Math.floor((candidates.length - 1) / 2)];
+  const origin = routing.stops[row.i];
+  const dest = routing.stops[row.j];
+  const { parent } = shortest(routing, origin.node, new Set([dest.node]), closed);
+  const path = [];
+  for (let u = dest.node; u !== -1; u = parent[u]) {
+    path.push(routing.locations[u]);
+    if (u === origin.node) break;
+  }
+  return { ...row, name: DIRECTIONS[row.bearing], path: path.reverse(), chord: [origin.point, dest.point] };
 }

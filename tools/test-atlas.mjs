@@ -112,7 +112,7 @@ const bounded = buildGraph([cutThrough], manifest, window, { mode: 'car', subset
 assert.deepEqual(mask(topology(bounded).terminal), [0, 0], 'boundary endpoints are not cul-de-sacs');
 assert.deepEqual(mask(topology(bounded).bridges), [2, 2], 'both sides reaching boundary are conditional');
 assert.ok(bounded.nodes.every(node => Math.abs(node.point[0]) <= .02));
-assert.throws(() => planStudy([0, 0, 8, 8], manifest), /0.4–16 km/);
+assert.throws(() => planStudy([0, 0, 8, 8], manifest), /16 km/);
 const planned = planStudy([-.005, -.005, .005, .005], manifest);
 assert.ok(planned.context[0] < planned.report[0]);
 assert.ok(planned.context[2] > planned.report[2]);

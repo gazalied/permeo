@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="application-name" content="PERMEO 0.2.0">
-  <meta name="theme-color" content="#f7f5ee">
-  <meta name="description" content="Explore street connectivity across Jabodetabek with an interactive OpenStreetMap network atlas.">
+  <meta name="application-name" content="PERMEO 0.3.0">
+  <meta name="theme-color" content="#f8f7ee">
+  <meta name="description" content="Explore where Jabodetabek’s streets connect and which neighborhoods depend on particular roads.">
   <title>PERMEO — Street Network Atlas</title>
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./vendor/maplibre-gl.css">
@@ -14,129 +14,94 @@
 </head>
 <body>
   <header class="masthead">
-    <div class="brand"><img src="./mark.svg" width="30" height="30" alt=""><span>PERMEO</span></div>
-    <span class="region">Jabodetabek</span>
-    <form id="search" role="search">
-      <label class="sr-only" for="place">Find a study area or enter latitude, longitude</label>
-      <input id="place" list="locations" placeholder="Find an area" autocomplete="off" required>
-      <datalist id="locations"></datalist>
-      <button type="submit">Go</button>
+    <div class="brand"><img src="./mark.svg" width="27" height="27" alt=""><span>PERMEO</span></div>
+    <form id="search" role="search" autocomplete="off">
+      <label class="sr-only" for="place">Find an administrative area, place, or coordinates</label>
+      <input id="place" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="locations" placeholder="Find an area">
+      <ul id="locations" role="listbox" aria-label="Matching areas and places" hidden></ul>
     </form>
-    <button id="methodOpen" class="quiet">Method</button>
+    <button id="lasso" class="icon" type="button" title="Draw a study area" aria-label="Draw a study area" aria-pressed="false">
+      <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7.5 10 3l9 3 2 8-6 3-8-1-3-5 1-3.5Z" stroke-dasharray="2.4 2.8"/><path d="M7 16c-3 0-5 1.8-3.8 3.4 1.5 2 6.5 1.3 8.8-1.7"/></svg>
+    </button>
+    <button id="methodOpen" class="icon" type="button" title="Methodology" aria-label="Methodology"><span aria-hidden="true">i</span></button>
   </header>
   <main id="atlas">
-    <div id="map" aria-label="Interactive street network map"></div>
-    <div class="map-tools">
-      <button id="mapCenter" title="Recenter on study boundary">Recenter</button>
-      <button id="applyArea" title="Analyze a square of the selected size at map center">Use map center</button>
-      <button id="useExtent" title="Analyze the visible map extent">Use view</button>
-    </div>
-    <aside id="panel" aria-label="Street network analysis">
-      <button id="panelToggle" class="panel-toggle" aria-controls="panelBody" aria-expanded="true">
-        <span id="panelTitle">Study area</span><span id="panelArrow" aria-hidden="true">⌄</span>
+    <div id="map" aria-label="Street network map"></div>
+    <div id="notice" role="status" aria-live="polite" hidden></div>
+    <aside id="panel" aria-label="Map layers and street network analysis">
+      <button id="panelToggle" aria-controls="panelBody" aria-expanded="false">
+        <span id="panelTitle">Dependency · Walk</span><span id="arrow" aria-hidden="true">⌃</span>
       </button>
-      <div id="panelBody">
-        <div class="area-row">
-          <div>
-            <h1 id="areaTitle">Permata Bintaro</h1>
-            <div class="subtle" id="areaCoordinates">Jabodetabek</div>
-          </div>
-          <label class="size"><span class="sr-only">Study side length</span>
-            <select id="size">
-              <option value="1">1 km</option><option value="2.5" selected>2.5 km</option><option value="5">5 km</option>
-              <option value="10">10 km</option><option value="15">15 km</option>
-            </select>
-          </label>
+      <div id="panelBody" hidden>
+        <div id="drawing" hidden>
+          <h2>Draw a study area</h2>
+          <p>Tap to add corners. Drag a corner to adjust it. Swipe the map to pan.</p>
+          <div class="actions"><button id="drawUndo">Undo corner</button><button id="drawCancel">Cancel</button><button id="drawConfirm" class="primary">Use area</button></div>
+          <p id="drawStatus" role="status" class="subtle"></p>
         </div>
-        <div class="settings">
-          <div class="mode-selector" role="group" aria-label="Travel mode">
-            <button id="walk" type="button" aria-pressed="true">Walk</button>
-            <button id="car" type="button" aria-pressed="false">Car</button>
-          </div>
-          <label class="compact"><span class="sr-only">Road network subset</span>
-            <select id="subset"><option value="all">All streets</option><option value="major">Major roads</option><option value="local">Local streets</option></select>
-          </label>
-        </div>
-        <label class="check" id="tollSetting" hidden><input id="tolls" type="checkbox" checked> Include tagged toll roads</label>
-        <div class="layer-row">
-          <label for="layer">Map layer</label>
-          <select id="layer">
-            <option value="topology">Topology</option><option value="dependency">Dependency</option>
-            <option value="direction">Directional connectivity</option><option value="hierarchy">Road hierarchy</option>
-            <option value="movement">Structural movement</option>
-          </select>
-        </div>
-        <div id="legend" class="legend" aria-label="Map legend"></div>
-        <div class="status-row">
-          <div id="status" role="status" aria-live="polite">Opening map…</div>
-          <button id="cancel" hidden>Cancel</button>
-        </div>
-        <progress id="progress" max="1" hidden></progress>
-        <section id="results" aria-labelledby="resultsTitle">
-          <h2 id="resultsTitle">Analysis</h2>
-          <div id="overview"></div>
-          <div id="directions" hidden>
-            <div class="layer-row">
-              <label for="band">Straight-line range</label>
-              <select id="band">
-                <option value="0">0.25–0.75 km</option><option value="1">0.75–1.5 km</option>
-                <option value="2" selected>1.5–3.5 km</option><option value="3">3.5–6.5 km</option>
-                <option value="4">6.5–11 km</option><option value="5">11 km and above</option>
-              </select>
+        <div id="panelContents">
+          <div class="settings">
+            <label><span class="sr-only">Map layer</span><select id="layer"><option value="dependency">Dependency</option><option value="connections">Connections</option><option value="hierarchy">Major roads</option><option value="directions">Directions</option><option value="movement">Movement</option><option value="width">Width data</option></select></label>
+            <div class="modes" role="group" aria-label="Network mode">
+              <button data-mode="physical" aria-pressed="false">Physical</button><button data-mode="walk" aria-pressed="true">Walk</button><button data-mode="car" aria-pressed="false">Car</button>
             </div>
-            <div id="axisComparison"></div>
-            <table id="directionTable">
-              <caption class="sr-only">Directional routing results. Select a bearing to show its origin–destination lines.</caption>
-              <thead><tr><th scope="col">Bearing</th><th scope="col">Reach</th><th scope="col">Direct</th><th scope="col">Median ×</th><th scope="col">P90 ×</th></tr></thead>
-              <tbody></tbody>
-            </table>
-            <p id="bearingDetail" class="subtle"></p>
           </div>
-          <div id="movement" hidden></div>
-        </section>
-        <section id="selection">
-          <div class="section-header"><h2 id="selectionTitle">Inspect a street</h2><button id="clearSelection" class="quiet" hidden>Clear</button></div>
-          <div id="selectionText" class="subtle">Select a road or junction on the map.</div>
-          <div id="dependencyTools" hidden>
-            <div id="sideValues"></div>
-            <label for="side">Highlight side</label>
-            <select id="side"><option value="0">Side A</option><option value="1">Side B</option></select>
+          <div id="hierarchyTools" class="form-row" hidden><label for="hierarchy">Show</label><select id="hierarchy"><option value="all">All streets</option><option value="major">Major roads</option><option value="local">Local streets</option></select></div>
+          <label id="tollSetting" class="check" hidden><input id="tolls" type="checkbox" checked> Include tagged toll roads</label>
+          <div id="legend" class="legend" aria-label="Map legend"></div>
+          <p id="question"></p>
+          <div id="selectedArea" class="area-row" hidden>
+            <div><h2 id="areaTitle"></h2><p id="areaParent" class="subtle"></p></div><button id="clearArea" class="quiet">Clear area</button>
           </div>
-          <div class="actions">
-            <button id="component" hidden>Show component</button>
-            <button id="startClosure" hidden>Test closure</button>
-          </div>
-        </section>
-        <section id="scenario" hidden>
-          <div class="section-header"><h2>Closure scenario</h2><button id="resetScenario" class="quiet">Reset</button></div>
-          <p id="closedRoad"></p>
-          <div id="closureResults"></div>
-        </section>
-        <details id="settingsDetail">
-          <summary>Sampling and data</summary>
-          <div class="layer-row">
-            <label for="grid">OD grid</label>
-            <select id="grid"><option value="5">5 × 5</option><option value="7" selected>7 × 7</option><option value="9">9 × 9</option></select>
-          </div>
-          <p id="source" class="subtle"></p>
-          <p class="subtle">Solid outline: reporting area. Dashed outline: analysis context. Gray streets outside the area provide map context.</p>
-          <a href="./atlas-data/index.json">Dataset manifest</a>
-        </details>
+          <p id="areaValidity" role="status" class="subtle" hidden></p>
+          <section id="roadInspect">
+            <div class="section-title"><h2 id="roadTitle">Explore the streets</h2><button id="clearRoad" class="quiet" hidden>Clear</button></div>
+            <div id="roadDetail"><p class="subtle">Tap a road to see what it connects and who can use it.</p></div>
+            <button id="swapSide" class="quiet" hidden>Show the other side</button>
+            <button id="closure" hidden>Test a closure</button>
+          </section>
+          <section id="directionOverview" hidden aria-labelledby="directionTitle">
+            <h2 id="directionTitle">Pick a direction</h2>
+            <p id="directionNote" class="subtle"></p>
+            <div id="compass" aria-label="Direction controls"></div>
+            <p id="journey" class="subtle"></p>
+          </section>
+          <section id="scenario" hidden>
+            <div class="section-title"><h2>Closure scenario</h2><button id="resetScenario" class="quiet">Reset</button></div>
+            <p id="loss"></p>
+          </section>
+          <details id="advanced">
+            <summary>Advanced Analysis</summary>
+            <div class="form-row"><label for="subset">Analysis network</label><select id="subset"><option value="all">All streets</option><option value="major">Major roads</option><option value="local">Local streets</option></select></div>
+            <div class="form-row"><label for="grid">Sample grid</label><select id="grid"><option value="5">5 × 5</option><option value="7" selected>7 × 7</option><option value="9">9 × 9</option></select></div>
+            <div class="form-row"><label for="band">Straight-line range</label><select id="band"><option value="0">0.25–0.75 km</option><option value="1">0.75–1.5 km</option><option selected value="2">1.5–3.5 km</option><option value="3">3.5–6.5 km</option><option value="4">6.5–11 km</option><option value="5">11 km and above</option><option value="custom">Custom range</option></select></div>
+            <div class="form-row" id="customBand" hidden><label>Min km <input id="bandMin" type="number" min=".25" max="25" step=".25" value="1.5"></label><label>Max km <input id="bandMax" type="number" min=".5" max="30" step=".25" value="3.5"></label></div>
+            <label class="check"><input id="sampleToggle" type="checkbox"> Show sampled locations and lines</label>
+            <div class="section-title"><p id="status" role="status" class="subtle">Choose an area to run detailed analysis.</p><button id="cancel" class="quiet" hidden>Cancel</button></div>
+            <progress id="progress" max="1" hidden></progress>
+            <div id="analysisResults"></div>
+            <details id="dataDetails">
+              <summary>Data and coverage</summary>
+              <div id="sources" class="subtle"></div>
+              <p class="subtle">A polygon defines what is measured. Routes can leave it through surrounding network context.</p>
+              <a href="./atlas-data/index.json">OSM extract and timestamps</a>
+            </details>
+          </details>
+        </div>
       </div>
     </aside>
-    <div id="mapKey" aria-hidden="true"><span class="line-key"></span> Study area</div>
-    <noscript>This interactive map requires JavaScript.</noscript>
   </main>
   <dialog id="method">
-    <div class="section-header"><h2>How PERMEO measures a network</h2><button id="methodClose" aria-label="Close method">Close</button></div>
+    <div class="section-title"><h2>How PERMEO reads the street network</h2><button id="methodClose" class="quiet">Close</button></div>
     <dl>
-      <dt>Topology</dt><dd>Street connections within the selected access mode, ignoring one-way directions for this layer. A cycle offers an alternate connection in that graph. A cut connection has no alternative inside the working graph. A terminal branch ends away from the context edge.</dd>
-      <dt>Dependency</dt><dd>Close a road section to inspect both sides. If only one side reaches the context edge, PERMEO highlights the other. Otherwise it starts with the side with less mapped street length.</dd>
-      <dt>Directions and movement</dt><dd>A regular geographic grid is snapped to eligible streets. Ordered pairs at least 250 m apart are routed by shortest distance. Directness divides straight-line distance by route distance. Circuity is the inverse. Movement shows the load from one deterministic shortest path per reachable pair.</dd>
-      <dt>Access and boundaries</dt><dd>Results reflect mapped OSM access, one-way and barrier rules for the chosen mode. Unmarked access, turn restrictions, temporary and conditional access, missing crossings, and routes outside the dashed boundary can change the results. Treat both-side frontier cuts as uncertain.</dd>
-      <dt>Hierarchy</dt><dd>OSM motorway through tertiary classes and their links form the major-road subset. Switch to it to calculate continuity and routing on that subset.</dd>
+      <dt>Explore</dt><dd>Dependency shows groups of streets that rely on one connection in the selected mapped network. A group can have internal loops. Map zoom changes the visible detail.</dd>
+      <dt>Physical, Walk and Car</dt><dd>Physical shows mapped centerline connectivity. Walk and Car apply mode-specific OSM access. Dashed roads remain visible for context, including restricted roads.</dd>
+      <dt>Study a place</dt><dd>Select a named administrative boundary or draw an outline. Detailed results count only the area you chose. A wider working graph preserves routes and connections that cross the outline.</dd>
+      <dt>Directions and movement</dt><dd>Simulated journeys minimize mapped distance. Each selected bearing can show the middle detour ratio among reachable sampled pairs. Movement counts sampled paths.</dd>
+      <dt>Width</dt><dd>Recorded and estimated tags are distinct. Width may describe one carriageway. Lane counts and legal vehicle limits are displayed separately.</dd>
     </dl>
-    <a href="https://github.com/gazalied/permeo/blob/main/METHODOLOGY.md">Full methodology and source references</a>
+    <a href="https://github.com/gazalied/permeo/blob/main/METHODOLOGY.md">Methodology, data sources and limitations</a>
   </dialog>
+  <noscript>PERMEO needs JavaScript to display the interactive map.</noscript>
 </body>
 </html>

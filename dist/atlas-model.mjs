@@ -1,5 +1,6 @@
-import { buildGraph, clipSegment, degree, dependency, inside, streetSections, topology } from './atlas-graph.mjs';
-import { compareAxes, compareRoutes, directional, routeAnalysis, routingGraph, sampleFeatures, sampleGrid } from './atlas-routing.mjs';
+import { at, compileRegion } from './study-region.mjs';
+import { buildGraph, degree, dependency, streetSections, topology } from './atlas-graph.mjs';
+import { compareAxes, compareRoutes, directional, representativeJourney, routeAnalysis, routingGraph, sampleFeatures, sampleGrid } from './atlas-routing.mjs';
 
 export const collection = (features = []) => ({ type: 'FeatureCollection', features });
 
@@ -16,6 +17,7 @@ function classification(analysis, id) {
 
 export function createStudy(tiles, manifest, plan, options) {
   const graph = buildGraph(tiles, manifest, plan, options);
+  const region = compileRegion(plan.report);
   if (!graph.edges.some(edge => edge.reportLength > 0)) throw new Error('No eligible streets inside this study boundary.');
   const analysis = topology(graph);
   const { sections } = streetSections(graph);
@@ -43,7 +45,7 @@ export function createStudy(tiles, manifest, plan, options) {
   }
   for (const [id, node] of graph.nodes.entries()) {
     const ways = degree(graph, id);
-    if (ways < 3 || !inside(node.point, plan.report)) continue;
+    if (ways < 3 || !region.contains(node.point)) continue;
     const cut = Boolean(analysis.articulation[id]);
     junctions.push(tileFeature(id, node.point, { degree: ways, cut }, 'Point'));
     summary.junctions++;
@@ -58,7 +60,7 @@ export function createStudy(tiles, manifest, plan, options) {
 }
 
 export function roadFeatures(study, simulation, comparison) {
-  const { visible, graph, plan } = study;
+  const { visible, graph } = study;
   return collection(visible.map(section => {
     let load = 0;
     let after = 0;
@@ -73,22 +75,25 @@ export function roadFeatures(study, simulation, comparison) {
     const edge = graph.edges[measured];
     const lines = [];
     let current = [];
-    for (let i = 1; i < section.path.length; i++) {
-      const a = graph.nodes[section.path[i - 1]].point;
-      const b = graph.nodes[section.path[i]].point;
-      const clipped = clipSegment(a, b, plan.report);
-      if (!clipped || clipped[0] === clipped[1]) continue;
-      const [from, to] = clipped;
-      const point = t => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-      if (!current.length || from > 0) {
-        current = [from > 0 ? point(from) : a];
-        lines.push(current);
+    for (const [i, id] of section.segments.entries()) {
+      const a = graph.nodes[section.path[i]].point;
+      const b = graph.nodes[section.path[i + 1]].point;
+      const segment = graph.edges[id];
+      const reversed = segment.a !== section.path[i];
+      const parts = reversed ? segment.reportParts.map(([x, y]) => [1 - y, 1 - x]).reverse() : segment.reportParts;
+      if (!parts.length) current = [];
+      for (const [from, to] of parts) {
+        if (!current.length || from > 0) {
+          current = [at(a, b, from)];
+          lines.push(current);
+        }
+        current.push(at(a, b, to));
+        if (to < 1) current = [];
       }
-      current.push(to < 1 ? point(to) : b);
-      if (to < 1) current = [];
     }
     return tileFeature(section.id, lines, {
-      ...section.visible, name: edge.name, way: edge.way, load, after, change: after - load,
+      ...section.visible, name: edge.name, way: edge.way, first: Math.min(...section.segments.map(id => graph.edges[id].offset)),
+      last: Math.max(...section.segments.map(id => graph.edges[id].offset)), load, after, change: after - load,
     }, 'MultiLineString');
   }));
 }
@@ -143,27 +148,31 @@ export function closure(study, section, progress) {
   return { after, comparison: compareRoutes(baseline, after) };
 }
 
-function odOverlay(study, band, bearing) {
+function odOverlay(study, rows, bearing) {
   if (bearing === null) return collection();
-  return collection(study.baseline.rows.filter(row => row.band === band && row.bearing === bearing)
+  return collection(rows.filter(row => row.bearing === bearing)
     .map((row, id) => tileFeature(id, [study.routing.stops[row.i].point, study.routing.stops[row.j].point],
       { connected: Number.isFinite(row.distance) })));
 }
 
-export function routeDisplay(study, band, bearing, scenario, withRoads) {
+export function routeDisplay(study, band, bearing, scenario, withRoads, custom) {
   const { baseline, grid } = study;
+  const rows = custom ? baseline.rows.filter(row => row.straight >= custom[0] && row.straight < custom[1]).map(row => ({ ...row, band }))
+    : baseline.rows.filter(row => row.band === band);
+  const example = bearing === null ? null : representativeJourney(study.routing, rows, bearing);
   const statuses = [];
   for (const id of scenario?.comparison.lostSamples || []) statuses[id] = 'lost';
   return {
     baseline: baseline.summary,
     after: scenario?.after.summary,
     comparison: scenario?.comparison,
-    grid: { size: grid.size, missed: grid.missed, radius: grid.radius, used: grid.samples.length },
-    bins: directional(baseline.rows, band),
-    cardinal: compareAxes(baseline.rows, band),
-    diagonal: compareAxes(baseline.rows, band, [[1, 5], [3, 7]]),
+    grid: { size: grid.size, missed: grid.missed, outside: grid.outside, radius: grid.radius, used: grid.samples.length },
+    bins: directional(rows, band),
+    cardinal: compareAxes(rows, band),
+    diagonal: compareAxes(rows, band, [[1, 5], [3, 7]]),
     samples: collection(sampleFeatures(grid.samples, study.plan.report, statuses)),
-    bearings: odOverlay(study, band, bearing),
+    bearings: odOverlay(study, rows, bearing),
+    example,
     roads: withRoads ? roadFeatures(study, baseline, scenario?.after) : undefined,
   };
 }

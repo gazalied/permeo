@@ -1,10 +1,12 @@
 """Build tiled PERMEO graphs from original OSM node and way references."""
 import argparse
+from array import array
 from collections import defaultdict
 import gzip
 import hashlib
 import json
 from pathlib import Path
+import re
 
 import osmium
 
@@ -19,7 +21,7 @@ WALK = (CAR - {"motorway", "motorway_link", "trunk", "trunk_link"}) | set(
 )
 ALLOWED = {"yes", "designated", "permissive", "official"}
 RESTRICTED = {"no", "private", "destination", "customers", "permit", "delivery",
-              "agricultural", "forestry", "discouraged", "use_sidepath", "military"}
+              "agricultural", "forestry", "use_sidepath", "military"}
 CAR_BARRIERS = set("bollard block bus_trap cycle_barrier jersey_barrier gate lift_gate swing_gate chain planter sally_port stile kissing_gate turnstile kent_carriage_gap log rope".split())
 WALK_BARRIERS = {"wall", "fence", "hedge", "retaining_wall", "sally_port", "jersey_barrier", "block"}
 GATES = {"gate", "lift_gate", "swing_gate", "chain", "sally_port"}
@@ -30,12 +32,31 @@ def access(tags, keys):
     return next((tags[key] for key in keys if tags.get(key)), None)
 
 
-def road_profile(tags):
+PHYSICAL = CAR | WALK | {"busway", "bus_guideway", "busway_link", "escape"}
+WIDTH_TAGS = ("width", "est_width", "width:carriageway", "lanes", "lanes:forward",
+              "lanes:backward", "width:lanes", "maxwidth", "surface", "sidewalk")
+TAGS.update(WIDTH_TAGS)
+
+def meters_from_tag(value):
+    """Parse one scalar physical width, retaining the original tag separately."""
+    raw = str(value or "").strip().lower()
+    decimal = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*(m|cm|ft|feet|in|')?", raw)
+    feet_inches = re.fullmatch(r"(\d+)\s*'\s*(\d+)\s*\"", raw)
+    if feet_inches:
+        result = int(feet_inches[1]) * .3048 + int(feet_inches[2]) * .0254
+    elif decimal:
+        units = {None: 1, "m": 1, "cm": .01, "ft": .3048, "feet": .3048, "'": .3048, "in": .0254}
+        result = float(decimal[1].replace(",", ".")) * units[decimal[2]]
+    else:
+        return None
+    return round(result, 3) if 0 < result <= 120 else None
+
+
+def road_profile(tags, physical=False):
     kind = tags.get("highway")
     if not kind or tags.get("area") == "yes":
         return None
-    if kind in {"construction", "proposed", "abandoned", "raceway", "busway", "escape",
-                "elevator", "crossing", "planned", "razed", "demolished"}:
+    if kind not in PHYSICAL:
         return None
     specific_car = access(tags, ("motorcar", "motor_vehicle", "vehicle"))
     specific_foot = tags.get("foot")
@@ -68,7 +89,7 @@ def road_profile(tags):
             directional = access(tags, (key + ":" + direction for key in keys))
             if allowed and directional not in RESTRICTED:
                 flags |= bit << shift
-    if not flags & 15:
+    if not flags & 15 and not physical:
         return None
     if access(tags, ("toll:motorcar", "toll:motor_vehicle", "toll")) == "yes":
         flags |= 16
@@ -101,8 +122,9 @@ def tags_of(element):
 
 
 class Extract(osmium.SimpleHandler):
-    def __init__(self):
+    def __init__(self, physical=False):
         super().__init__()
+        self.physical = physical
         self.locations = osmium.index.create_map("sparse_mem_map")
         self.node_tags = {}
         self.node_count = 0
@@ -123,19 +145,27 @@ class Extract(osmium.SimpleHandler):
             if len(node.tags) or node.id in self.node_tags:
                 previous = self.node_tags.get(node.id)
                 if previous is None or node.version >= previous[1]:
-                    self.node_tags[node.id] = (node_profile(tags_of(node)), node.version)
+                    tags = tags_of(node)
+                    flags = node_profile(tags)
+                    if self.physical and tags.get("barrier"):
+                        flags |= 8 if tags["barrier"] in GATES else 16
+                    if flags or previous:
+                        self.node_tags[node.id] = (flags, node.version)
 
     def way(self, way):
         if not way.tags.get("highway"):
             return
-        profile = road_profile(tags_of(way))
+        tags = tags_of(way)
+        profile = road_profile(tags, self.physical)
         if profile is None:
             return
         refs = tuple(node.ref for node in way.nodes)
         if any(self.location(ref) is not None for ref in refs):
             before = self.ways.get(way.id)
             if before is None or (way.version, len(refs)) > (before[0], len(before[1])):
-                self.ways[way.id] = (way.version, refs, profile)
+                attrs = {key: tags[key] for key in (*WIDTH_TAGS, "access", "foot", "motorcar",
+                         "motor_vehicle", "vehicle", "service", "motorroad") if key in tags}
+                self.ways[way.id] = (way.version, refs, profile, attrs)
 
 
 class ReadNodes(osmium.SimpleHandler):
@@ -183,8 +213,35 @@ def source_info(path):
             "stateTimestamp": stamp, "sha256": checksum}
 
 
-def build(paths, output):
-    data = Extract()
+class PhysicalGraph:
+    def __init__(self, output):
+        self.output = output
+        self.nodes = array("i")
+        self.edges = array("I")
+        self.node_ids = {}
+        self.ways = []
+
+    def add(self, first, last, a, b, way_index, offset, flags, node_tags):
+        ends = []
+        for osm_id, location in ((first, a), (last, b)):
+            if osm_id not in self.node_ids:
+                self.node_ids[osm_id] = len(self.nodes) // 3
+                self.nodes.extend((location.x, location.y, node_tags.get(osm_id, (0,))[0]))
+            ends.append(self.node_ids[osm_id])
+        self.edges.extend((*ends, flags, way_index, offset))
+
+    def write(self):
+        self.output.mkdir(parents=True, exist_ok=True)
+        for name, content in (("nodes.bin", self.nodes), ("edges.bin", self.edges)):
+            with (self.output / name).open("wb") as binary:
+                content.tofile(binary)
+        with (self.output / "ways.json").open("w") as handle:
+            json.dump(self.ways, handle, ensure_ascii=False, separators=(",", ":"))
+
+
+def build(paths, output, physical_output=None):
+    data = Extract(physical=physical_output is not None)
+    physical = PhysicalGraph(physical_output) if physical_output else None
     for path in paths:
         ReadNodes(data).apply_file(str(path))
     print(f"{data.node_count:,} source node records in coverage", flush=True)
@@ -193,7 +250,10 @@ def build(paths, output):
     print(f"{len(data.ways):,} eligible highway ways", flush=True)
     tiles = defaultdict(Tile)
     unique = 0
-    for way, (_, refs, profile) in sorted(data.ways.items()):
+    for way, (_, refs, profile, attrs) in sorted(data.ways.items()):
+        if physical:
+            way_index = len(physical.ways)
+            physical.ways.append([way, *profile, attrs])
         locations = [data.location(ref) for ref in refs]
         for offset, (first, last) in enumerate(zip(refs, refs[1:])):
             a, b = locations[offset:offset + 2]
@@ -204,10 +264,14 @@ def build(paths, output):
             w, s, e, n = BOUNDS
             if west > e * COORD or east < w * COORD or south > n * COORD or north < s * COORD:
                 continue
+            if physical:
+                physical.add(first, last, a, b, way_index, offset, profile[2], data.node_tags)
             for x in range(west // STEP, east // STEP + 1):
                 for y in range(south // STEP, north // STEP + 1):
                     tiles[f"{x}_{y}"].add(first, last, a, b, way, offset, profile, data.node_tags)
             unique += 1
+    if physical:
+        physical.write()
     if not tiles:
         raise SystemExit("No highway graph generated")
     output.mkdir(parents=True, exist_ok=True)
@@ -235,5 +299,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inputs", nargs="+", type=Path)
     parser.add_argument("--output", type=Path, default=Path("dist/atlas-data"))
+    parser.add_argument("--physical", type=Path, help="Write the original-node physical graph for Explore tiles.")
     args = parser.parse_args()
-    build(args.inputs, args.output)
+    build(args.inputs, args.output, args.physical)

@@ -1,4 +1,5 @@
 import { planStudy } from './atlas-graph.mjs';
+import { jsonData } from './tile-data.mjs';
 import { closure, collection, componentFeatures, createStudy, inspectSection, makeRoutes, roadFeatures, routeDisplay } from './atlas-model.mjs';
 
 let study;
@@ -12,13 +13,7 @@ async function loadTile(key) {
     tiles.set(key, data);
     return data;
   }
-  const file = await fetch('./atlas-data/' + key + '.json.gz');
-  if (!file.ok) throw new Error('A graph tile is unavailable (' + key + '). Try the area again.');
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const stream = bytes[0] === 31 && bytes[1] === 139
-    ? new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
-    : new Blob([bytes]).stream();
-  const data = await new Response(stream).json();
+  const data = await jsonData('./atlas-data/' + key + '.json.gz');
   if (tiles.size >= 25) tiles.delete(tiles.keys().next().value);
   tiles.set(key, data);
   return data;
@@ -53,12 +48,12 @@ self.addEventListener('message', async ({ data }) => {
         break;
       case 'routes':
         makeRoutes(study, fraction => progress('Routing sampled journeys', fraction));
-        respond('routes', routeDisplay(study, payload.band, payload.bearing, scenario, payload.withRoads));
+        respond('routes', routeDisplay(study, payload.band, payload.bearing, scenario, payload.withRoads, payload.custom));
         break;
       case 'closure':
         scenario = payload.section === null ? null
           : closure(study, payload.section, fraction => progress('Re-routing with the road closed', fraction));
-        respond('routes', routeDisplay(study, payload.band, null, scenario, true));
+        respond('routes', routeDisplay(study, payload.band, payload.bearing, scenario, true, payload.custom));
         break;
       default:
         throw new Error('Unknown analysis operation.');
