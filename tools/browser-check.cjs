@@ -194,6 +194,7 @@ async function desktop(browser) {
   await page.mouse.up();
   await page.locator('#drawConfirm').click();
   await page.locator('#areaTitle').getByText('Custom area').waitFor();
+  assert.equal(await page.locator('#roadTitle').textContent(), 'Explore the streets');
   assert.equal(await page.evaluate(() => window.permeoMapFixture.getSource('area').serialize().data.features[0].geometry.coordinates[0].length), 6);
   await page.locator('#layer').selectOption('movement');
   await readyRoutes(page);

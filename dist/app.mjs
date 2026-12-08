@@ -227,6 +227,7 @@ function ensureAreaAnalysis() {
   });
 }
 function chooseBoundary(area, fit = false) {
+  clearRoad();
   state.area = area;
   state.pauseAnalysis = false;
   invalidate();
@@ -599,7 +600,7 @@ function bind() {
   };
   $('place').onfocus = renderSearch;
   $('place').oninput = renderSearch;
-  $('place').onblur = () => setTimeout(() => searchBox(false), 120);
+  $('place').onblur = () => searchBox(false);
   $('place').onkeydown = event => {
     if (event.key === 'Escape') {
       searchBox(false);
