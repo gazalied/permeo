@@ -27,3 +27,16 @@ assert barrier({"barrier": "bollard"}) == 1
 assert barrier({"barrier": "gate", "access": "private", "foot": "yes"}) == 1
 assert barrier({"barrier": "gate", "locked": "yes", "foot": "no"}) == 7
 print("Passed access flags, OSM overlap indexing, and barrier fixtures.")
+
+measure_width = build["meters_from_tag"]
+assert measure_width("4.1 m") == 4.1
+assert measure_width("350 cm") == 3.5
+assert measure_width("12 ft") == 3.658
+assert measure_width('8\' 6"') == 2.591
+assert measure_width("3.5|3.5") is None
+assert measure_width("unknown") is None
+assert measure_width(None) is None
+assert profile({"highway": "residential", "access": "destination"}, True)[2] == 0
+assert profile({"highway": "residential", "access": "private"}, True)[2] == 0
+assert profile({"highway": "proposed"}, True) is None
+print("Passed physical reference retention and explicit width parsing.")

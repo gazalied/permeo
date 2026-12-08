@@ -1,543 +1,702 @@
-import { COLORS, openAtlas } from './atlas-map.mjs';
-import { planStudy, studyBox } from './atlas-graph.mjs';
-import { meters } from './engine.mjs';
+import { COLORS, modeKey, openAtlas } from './atlas-map.mjs';
 import { collection } from './atlas-model.mjs';
+import { planStudy } from './atlas-graph.mjs';
+import { geometryBounds, lassoPolygon, insideBox } from './study-region.mjs';
 import { PLACES } from './atlas-places.mjs';
+import { jsonData } from './tile-data.mjs';
 
 const $ = id => document.getElementById(id);
-const mobile = matchMedia('(max-width: 700px)').matches;
 const number = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
 const fmt = value => value === null || value === undefined ? '—' : number.format(value);
-const pct = value => value === null || value === undefined ? '—' : fmt(100 * value) + '%';
+const pct = value => value === null || value === undefined ? '—' : fmt(value * 100) + '%';
 const km = value => fmt(value / 1000) + ' km';
-const coordinates = ([x, y]) => Math.abs(y).toFixed(4) + '° ' + (y < 0 ? 'S' : 'N') + '  ·  ' + x.toFixed(4) + '° E';
-
-const CATEGORIES = {
-  cycle: ['Cycle / connected through', 'An alternate path exists around this street section in the undirected, mode-filtered graph.'],
-  terminal: ['Terminal branch', 'This section is on a leaf branch in the mapped network. Degree-one endpoints clipped by the context are excluded from leaf pruning.'],
-  bridge: ['Cut connection', 'This section joins two otherwise separate parts of the mapped graph. Use Dependency to see what it serves.'],
-  conditional: ['Context-sensitive cut', 'Both sides touch the analysis boundary. An alternative may pass outside the working graph.'],
+const NETWORKS = { physical: 'Physical', walk: 'Walk', car: 'Car' };
+const LAYERS = {
+  dependency: ['Dependency', 'Which neighborhoods rely on a single connection?'],
+  connections: ['Connections', 'Where can streets connect through, and where do they end?'],
+  hierarchy: ['Major roads', 'How do main corridors connect the surrounding local streets?'],
+  directions: ['Directions', 'Which directions are harder to travel?'],
+  movement: ['Movement', 'Which roads carry the most sampled shortest paths?'],
+  width: ['Width data', 'Where does OpenStreetMap record how wide a road is?'],
 };
-
+const ARROWS = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
 const state = {
-  manifest: null, atlas: null, worker: null, request: 0, active: null, inspectionRequest: null,
-  mode: 'walk', layer: 'topology', band: 2, bearing: null, open: !mobile,
-  place: PLACES[0], report: studyBox(PLACES[0].point, 2.5), study: null, selected: null, routes: null,
-  scenario: null, roads: collection(), maxLoad: 0, maxChange: 0, showComponent: false,
+  atlas: null, manifest: null, index: [], byId: new Map(), mode: 'walk', layer: 'dependency', area: null,
+  picked: null, impact: null, side: 0, drawing: null, study: null, routes: null, worker: null,
+  request: 0, busy: null, queryEpoch: 0, inspectEpoch: 0, bearing: null, scenario: null,
+  notice: null, open: false, selectedSearch: 0, searchRows: [], pauseAnalysis: false, inspection: new Map(),
 };
 
-function paragraph(message, className) {
-  const p = document.createElement('p');
-  p.textContent = message;
-  if (className) p.className = className;
-  return p;
+function el(tag, text, klass) {
+  const element = document.createElement(tag);
+  if (text) element.textContent = text;
+  if (klass) element.className = klass;
+  return element;
 }
-
 function metrics(rows) {
-  const dl = document.createElement('dl');
-  dl.className = 'metrics';
-  for (const [label, value] of rows) {
-    const dt = document.createElement('dt');
-    dt.textContent = label;
-    const dd = document.createElement('dd');
-    dd.textContent = value;
-    dl.append(dt, dd);
-  }
-  return dl;
+  const list = el('dl', '', 'metrics');
+  for (const [label, value] of rows) list.append(el('dt', label), el('dd', String(value)));
+  return list;
 }
-
-function setStatus(message, error = false, fraction = null) {
-  $('status').textContent = message;
-  if (error && mobile) setOpen(true);
-  $('status').classList.toggle('error', error);
+function status(text, fraction = null) {
+  $('status').textContent = text;
   $('progress').hidden = fraction === null;
   if (fraction !== null) $('progress').value = fraction;
 }
-
-function updateBusy() {
-  $('cancel').hidden = state.active === null;
-  $('startClosure').disabled = state.active !== null;
-  $('resetScenario').disabled = state.active !== null;
+function toast(message) {
+  $('notice').hidden = !message;
+  $('notice').textContent = message;
+  clearTimeout(state.notice);
+  if (message) state.notice = setTimeout(() => { $('notice').hidden = true; }, 4800);
 }
-
-function setOpen(value) {
-  state.open = value;
-  $('atlas').classList.toggle('panel-open', value);
-  $('panelBody').hidden = !value;
-  $('panelToggle').setAttribute('aria-expanded', value);
-  $('panelArrow').textContent = value ? '⌃' : '⌄';
-  $('panelTitle').textContent = value ? 'Study area' : state.place.name + ' · ' + (state.mode === 'car' ? 'Car' : 'Walk') + ' · ' + $('layer').selectedOptions[0].text;
+function opened(open) {
+  state.open = open;
+  $('panelBody').hidden = !open;
+  $('panelToggle').setAttribute('aria-expanded', String(open));
+  $('arrow').textContent = open ? '⌄' : '⌃';
 }
-
-function updateRoads(data) {
-  state.roads = data;
-  state.maxLoad = 0;
-  state.maxChange = 0;
-  for (const { properties: road } of data.features) {
-    state.maxLoad = Math.max(state.maxLoad, road.load);
-    state.maxChange = Math.max(state.maxChange, Math.abs(road.change));
-  }
-  state.atlas.set('roads', data);
+function setDescription() {
+  const label = LAYERS[state.layer][0] + ' · ' + NETWORKS[state.mode];
+  $('panelTitle').textContent = state.drawing ? 'Draw a study area' : state.area ? label + ' · ' + state.area.name : label;
+  $('question').textContent = LAYERS[state.layer][1];
 }
-
-function legend(entries) {
-  $('legend').replaceChildren(...entries.map(([title, color]) => {
-    const label = document.createElement('span');
-    const swatch = document.createElement('i');
-    swatch.className = 'swatch';
-    swatch.style.setProperty('--swatch', color);
-    label.append(swatch, document.createTextNode(title));
-    return label;
+function mode() {
+  return modeKey(state.mode, $('tolls').checked);
+}
+function legend() {
+  const items = {
+    dependency: [['Dependent streets', COLORS.dependent], ['Key connection', COLORS.cut], ['Other connected streets', COLORS.cycle],
+      ['Small branch', COLORS.terminal], ['Uncertain at coverage edge', COLORS.uncertain], ['Limited access', COLORS.excluded, true]],
+    connections: [['On a loop', COLORS.cycle], ['Single connection', COLORS.cut], ['Small branch', COLORS.terminal],
+      ['Uncertain at coverage edge', COLORS.uncertain], ['Limited access', COLORS.excluded, true]],
+    hierarchy: [['Tagged toll', COLORS.toll], ['Arterial', COLORS.arterial], ['Secondary or collector', COLORS.collector],
+      ['Local street', COLORS.local], ['Path', COLORS.paths], ['Outside the chosen network', COLORS.excluded, true]],
+    width: [['Recorded width tag', COLORS.known], ['Estimated width tag', COLORS.estimated], ['Unknown', COLORS.widthUnknown]],
+    directions: [['Routed example', COLORS.route], ['Straight line', COLORS.link, true]],
+    movement: state.routes?.comparison ? [['Route load fell', '#b34735'], ['Route load rose', '#166f7c']]
+      : [['More sampled journeys', COLORS.movement]],
+  };
+  $('legend').replaceChildren(...items[state.layer].map(([title, color, dashed]) => {
+    const span = el('span');
+    const swatch = el('i', '', 'key' + (dashed ? ' dashed' : ''));
+    swatch.style.setProperty('--chip', color);
+    span.append(swatch, document.createTextNode(title));
+    return span;
   }));
 }
-
-function applyLayer() {
-  const name = state.layer;
-  const legends = {
-    topology: Object.entries(CATEGORIES).map(([key, [label]]) => [label, COLORS[key]]),
-    dependency: [['Cut connection', COLORS.dependency], ['Short terminal branch', '#9b7a86'],
-      ['Context-sensitive cut', COLORS.conditional], ['Highlighted network', COLORS.affected]],
-    hierarchy: [['Major · motorway to tertiary', COLORS.major], ['Local streets', COLORS.minor]],
-    direction: [['Sample location', COLORS.sample], ['Reachable OD line', '#326483'], ['Unreachable OD line', '#b54d37']],
-    movement: state.scenario === null ? [['No chosen routes', '#a6b4a4'], ['More chosen routes', '#192c64']]
-      : [['Load fell', COLORS.lost], ['Unchanged', '#a6b4a4'], ['Load rose', COLORS.gain], ['Sample with a lost OD', COLORS.lost]],
-  };
-  legend(legends[name]);
-  $('directions').hidden = name !== 'direction';
-  $('movement').hidden = name !== 'movement';
-  if (state.atlas) state.atlas.layer(name, state.scenario !== null, state.maxLoad, state.maxChange);
-  setOpen(state.open);
-  renderOverview();
+function refreshLayer() {
+  setDescription();
+  legend();
+  $('tollSetting').hidden = state.mode !== 'car';
+  $('hierarchyTools').hidden = state.layer !== 'hierarchy';
+  $('directionOverview').hidden = state.layer !== 'directions';
+  $('scenario').hidden = !state.routes?.comparison;
+  for (const button of document.querySelectorAll('[data-mode]')) button.setAttribute('aria-pressed', String(button.dataset.mode === state.mode));
+  state.atlas?.layer(state.layer, mode(), state.layer === 'hierarchy' ? $('hierarchy').value : 'all');
+  state.atlas?.routes(state.routes, state.layer, $('sampleToggle').checked);
+  state.atlas?.showImpact(state.layer === 'dependency' ? state.impact : null, state.side);
 }
-
-function renderOverview() {
-  const target = $('overview');
-  const data = state.study?.summary;
-  target.replaceChildren();
-  if (!data) return;
-  const subset = $('subset').selectedOptions[0].text.toLowerCase();
-  const scope = state.study.plan.limited ? 'The context reaches the edge of the available OSM extract.' : '';
-  switch (state.layer) {
-    case 'topology':
-      target.append(metrics([
-        ['Mapped street length', fmt(data.kilometers) + ' km'],
-        ['Sections on cycles', fmt(data.cycle)],
-        ['Terminal branches¹', fmt(data.terminal)],
-        ['Other cut connections', fmt(data.bridge)],
-        ['Context-sensitive cuts', fmt(data.conditional)],
-        ['Junctions · degree 3+', fmt(data.junctions)],
-        ['Articulation junctions', fmt(data.articulation)],
-        ['Components intersecting study', fmt(data.components)],
-      ]), paragraph('¹ Number of street sections on terminal branches. ' + data.frontierComponents
-        + ' mapped components reach the context edge. ' + scope, 'subtle'));
-      break;
-    case 'dependency':
-      target.append(paragraph('Select a cut connection to see the roads it serves and compare both sides. The working graph extends '
-        + fmt(state.study.plan.buffer) + ' m beyond the reporting area where coverage permits. ' + scope, 'subtle'));
-      break;
-    case 'hierarchy':
-      target.append(paragraph('Showing ' + subset + '. Choose Major roads to measure continuity without local street links.', 'subtle'),
-        metrics([['Mapped street length', fmt(data.kilometers) + ' km'],
-          ['Connected components', fmt(data.components)],
-          ['Largest component share of length', pct(data.largestComponentShare)],
-          ['Sections on cycles', fmt(data.cycle)],
-          ['Other cut connections', fmt(data.bridge)]]),
-        paragraph('Components use the dashed context. Major-road fragments can be connected through streets outside the selected hierarchy.', 'subtle'));
-      break;
-    case 'direction':
-      target.append(paragraph('Pick a distance band and a bearing to see sampled OD lines. Side-by-side axes use shared 250 m distance ranges.', 'subtle'));
-      break;
-    case 'movement':
-      target.append(paragraph('Line strength shows distance-based shortest-path load across sampled journeys. A section shows its busiest mapped segment.', 'subtle'));
-      break;
-  }
+function noteArea(message) {
+  $('areaValidity').hidden = !message;
+  $('areaValidity').textContent = message;
 }
-
-function renderDirections(routes) {
-  const axes = $('axisComparison');
-  axes.replaceChildren();
-  for (const [names, values] of [[['N–S', 'E–W'], routes.cardinal], [['NE–SW', 'NW–SE'], routes.diagonal]]) {
-    const { counts, results, strata } = values;
-    const output = results
-      ? names.map((name, i) => name + ' ' + pct(results[i].directness) + ' direct · ' + pct(results[i].share) + ' reachable').join(' / ')
-      : names.join(' / ') + ' · too few pairs at shared distances';
-    axes.append(paragraph(output + ' (' + counts.join(' / ') + ' pairs' + (strata ? ', ' + strata + ' shared ranges' : '') + ')'));
+function parentLabel(area) {
+  const labels = [];
+  for (let parent = state.byId.get(area.parent); parent && labels.length < 3; parent = state.byId.get(parent.parent)) {
+    labels.push(parent.name);
   }
-  const tbody = $('directionTable').tBodies[0];
-  tbody.replaceChildren();
-  const chosen = routes.bins[state.bearing];
-  $('bearingDetail').textContent = !chosen ? '' : chosen.connected
-    ? chosen.name + ' · mean route ' + km(chosen.meanDistance) + ' · mean straight line ' + km(chosen.meanStraight) +
-      ' across ' + chosen.connected + ' reachable pairs.'
-    : chosen.name + ' · no reachable sample pairs in this band.';
-  routes.bins.forEach((bin, i) => {
-    const row = tbody.insertRow();
-    if (bin.pairs < 5) row.className = 'sparse';
-    const button = document.createElement('button');
-    button.textContent = bin.name;
-    button.setAttribute('aria-pressed', state.bearing === i);
-    button.setAttribute('aria-label', bin.name + ' · ' + bin.pairs + ' ordered pairs');
-    button.onclick = () => {
-      state.bearing = state.bearing === i ? null : i;
-      askRoutes();
-    };
-    row.insertCell().append(button);
-    for (const value of [bin.connected + '/' + bin.pairs, pct(bin.directness), fmt(bin.medianCircuity), fmt(bin.p90Circuity)]) {
-      row.insertCell().textContent = value;
+  return labels.join(' · ');
+}
+function areaTitle(area) {
+  if (area.level === 7 && parentLabel(area).toLowerCase().includes('jakarta')) {
+    return 'Kelurahan ' + area.name.replace(/^Kelurahan /i, '');
+  }
+  return area.title;
+}
+const normalize = text => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim();
+
+function choices(query) {
+  const text = normalize(query);
+  const coords = text.match(/^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/);
+  if (coords) {
+    const point = [Number(coords[2]), Number(coords[1])];
+    return insideBox(point, [103.9, -9, 110, -4]) ? [{ title: 'Map coordinates', detail: query, point }] : [];
+  }
+  if (!text) {
+    return [...state.index.filter(area => area.level === 6 && ['jagakarsa', 'ciputat', 'kemanggisan'].includes(normalize(area.name))),
+      ...PLACES.slice(0, 4).map(place => ({ ...place, title: place.name }))];
+  }
+  const words = text.split(/\s+/);
+  const ranked = state.index.flatMap(area => {
+    const parent = parentLabel(area);
+    const title = areaTitle(area);
+    const name = normalize(area.name);
+    const candidate = normalize(title + ' ' + parent);
+    if (!words.every(word => candidate.includes(word))) return [];
+    return [{ ...area, title, detail: parent, score: name === text ? 1 : normalize(title) === text ? 0 : name.startsWith(text) ? 2 : 4 }];
+  });
+  for (const place of PLACES) {
+    if (words.every(word => normalize(place.name + ' ' + place.detail).includes(word))) {
+      ranked.push({ ...place, title: place.name, detail: 'Map location · ' + place.detail, score: normalize(place.name) === text ? 0 : 3, level: 8 });
     }
-    if (bin.pairs < 5) row.title = 'Fewer than five OD pairs. Interpret descriptively.';
-    else row.title = 'Mean linked straight line ' + km(bin.meanStraight || 0) + ', mean route ' + km(bin.meanDistance || 0);
+  }
+  return ranked.sort((a, b) => a.score - b.score || a.level - b.level || a.title.localeCompare(b.title)).slice(0, 9);
+}
+function searchBox(visible) {
+  $('locations').hidden = !visible;
+  $('place').setAttribute('aria-expanded', String(visible));
+}
+function renderSearch() {
+  const rows = choices($('place').value);
+  state.searchRows = rows;
+  state.selectedSearch = 0;
+  $('locations').replaceChildren();
+  for (const [i, row] of rows.entries()) {
+    const li = el('li');
+    li.id = 'area-choice-' + i;
+    li.setAttribute('role', 'option');
+    li.setAttribute('aria-selected', String(i === state.selectedSearch));
+    li.append(el('b', row.title), el('small', row.detail || parentLabel(row) || row.name));
+    li.addEventListener('pointerdown', event => event.preventDefault());
+    li.addEventListener('click', () => pickArea(row));
+    $('locations').append(li);
+  }
+  if (!rows.length) $('locations').append(el('li', 'No supported boundary or place found.', 'subtle'));
+  $('place').setAttribute('aria-activedescendant', rows.length ? 'area-choice-0' : '');
+  searchBox(true);
+}
+async function pickArea(area) {
+  const epoch = ++state.queryEpoch;
+  $('place').value = area.title;
+  searchBox(false);
+  $('place').blur();
+  await state.ready;
+  if (!state.atlas || epoch !== state.queryEpoch) return;
+  stopDrawing();
+  if (area.point) {
+    chooseBoundary(null);
+    state.atlas.map.easeTo({ center: area.point, zoom: 14.1, duration: 0 });
+    return;
+  }
+  try {
+    const feature = await jsonData('./geography/areas/' + area.id + '.json.gz');
+    if (epoch !== state.queryEpoch) return;
+    chooseBoundary({ ...area, name: area.title, parentLabel: area.detail || parentLabel(area), geometry: feature.geometry }, true);
+  } catch {
+    if (epoch === state.queryEpoch) toast('The selected boundary could not be loaded.');
+  }
+}
+function ensureAreaAnalysis() {
+  if (!state.area) {
+    status('Select an administrative area or use the lasso to study a custom area.');
+    if (['directions', 'movement'].includes(state.layer)) {
+      $('directionNote').textContent = 'Choose an area to compare journeys.';
+      $('question').textContent = LAYERS[state.layer][1] + ' Search for an area or draw one to begin.';
+    }
+    return;
+  }
+  if (!state.manifest) return;
+  const bounds = geometryBounds(state.area.geometry);
+  const boundaryFits = insideBox([bounds[0], bounds[1]], state.manifest.bounds) && insideBox([bounds[2], bounds[3]], state.manifest.bounds);
+  if (!boundaryFits) {
+    noteArea('The full boundary is shown. Street data covers the Jabodetabek portion of this area.');
+  } else if (!state.pauseAnalysis) {
+    noteArea('');
+  }
+  if (state.pauseAnalysis || !$('advanced').open && !['directions', 'movement'].includes(state.layer)) return;
+  if (state.mode === 'physical' && ['directions', 'movement'].includes(state.layer)) {
+    noteArea('Choose Walk or Car to compare public journeys.');
+    return;
+  }
+  if (state.study) {
+    if (['directions', 'movement'].includes(state.layer) && !state.routes && !state.busy) askRoutes();
+    return;
+  }
+  if (state.busy) return;
+  try {
+    planStudy(state.area.geometry, state.manifest);
+  } catch (error) {
+    noteArea(error.message);
+    status(error.message);
+    return;
+  }
+  post('study', {
+    report: state.area.geometry, manifest: state.manifest, options: {
+      mode: state.mode, tolls: $('tolls').checked, subset: $('subset').value, grid: Number($('grid').value),
+    },
   });
 }
-
-function renderRoutes(routes) {
-  state.routes = routes;
-  state.atlas.set('samples', routes.samples);
-  state.atlas.set('od', routes.bearings);
-  if (routes.roads) updateRoads(routes.roads);
-  const { baseline, grid } = routes;
-  const coverage = grid.used + ' / ' + grid.size ** 2 + ' grid points reached eligible streets within ' + Math.round(grid.radius) + ' m.';
-  const movement = $('movement');
-  movement.replaceChildren(metrics([
-    ['Reachable ordered pairs', baseline.connected + ' / ' + baseline.pairs],
-    ['Mean directness · reachable pairs', pct(baseline.directness)],
-    ['Peak baseline segment load', fmt(state.maxLoad) + ' trips'],
-  ]), paragraph(coverage, 'subtle'));
-  renderDirections(routes);
-  if (state.layer === 'direction') $('status').textContent = coverage + ' ' + baseline.pairs + ' eligible OD pairs.';
-  if (routes.comparison) {
-    const { after, comparison } = routes;
-    $('closedRoad').textContent = state.roads.features.find(road => road.id === state.scenario)?.properties.name
-      || 'Selected street section';
-    $('closureResults').replaceChildren(metrics([
-      ['Reachable · before → after', baseline.connected + ' → ' + after.connected + ' / ' + baseline.pairs],
-      ['Directness · still-reachable pairs', comparison.matchedDirectness.map(pct).join(' → ')],
-      ['Pairs losing a route', fmt(comparison.lost)],
-      ['Pairs taking a longer route', fmt(comparison.detoured)],
-      ['Mean additional distance · detoured pairs', comparison.meanDetour === null ? '—' : km(comparison.meanDetour)],
-    ]), paragraph(coverage + ' Select Structural movement for load changes across the same journeys.', 'subtle'));
-    $('scenario').hidden = false;
+function chooseBoundary(area, fit = false) {
+  state.area = area;
+  state.pauseAnalysis = false;
+  invalidate();
+  state.atlas.showArea(area?.geometry);
+  $('selectedArea').hidden = !area;
+  $('areaTitle').textContent = area?.name || '';
+  $('areaParent').textContent = area?.parentLabel || '';
+  noteArea('');
+  if (area) {
+    opened(true);
+    if (fit) state.atlas.fit(area.geometry);
   } else {
-    $('scenario').hidden = true;
+    $('place').value = '';
   }
-  applyLayer();
+  refreshLayer();
+  ensureAreaAnalysis();
 }
-
-function clearSelection() {
-  state.selected = null;
-  state.inspectionRequest = null;
-  state.showComponent = false;
-  $('selectionTitle').textContent = 'Inspect a street';
-  $('selectionText').textContent = 'Select a road or junction on the map.';
-  $('clearSelection').hidden = true;
-  $('dependencyTools').hidden = true;
-  $('component').hidden = true;
-  $('startClosure').hidden = true;
-  $('component').textContent = 'Show component';
-  state.atlas?.set('selection');
-  state.atlas?.set('deps');
+function updateDrawing() {
+  if (!state.drawing) return;
+  $('drawUndo').disabled = !state.drawing.length;
+  $('drawConfirm').disabled = state.drawing.length < 3;
+  $('drawStatus').textContent = state.drawing.length + ' corners';
+  state.atlas.draftMode(true, state.drawing, (i, point) => {
+    state.drawing[i] = point;
+    updateDrawing();
+  });
 }
-
-function renderInspection(road) {
-  const target = $('selectionText');
-  const [label, description] = CATEGORIES[road.category];
-  $('selectionTitle').textContent = road.name || road.kind.replaceAll('_', ' ') + ' · unnamed';
-  const link = document.createElement('a');
-  link.href = 'https://www.openstreetmap.org/way/' + road.osm;
-  link.textContent = 'OpenStreetMap way ' + road.osm;
-  link.target = '_blank';
-  link.rel = 'noopener';
-  const surface = [
-    road.kind.replaceAll('_', ' '), fmt(road.reportLength) + ' m inside study',
-    road.direction === 3 ? 'two-way' : 'one-way',
-    road.toll && state.mode === 'car' ? 'tagged toll' : '', road.bridge ? 'mapped bridge structure' : '',
-    road.tunnel ? 'mapped tunnel' : '', road.level ? 'OSM layer ' + road.level : '',
-  ].filter(Boolean).join(' · ');
-  target.replaceChildren(paragraph(label + '. ' + description), paragraph(surface), link);
-  if (road.uncertain) target.append(paragraph('This section or its access points have conditional or uncertain mapped access.'));
-  if (road.clippedComponent) target.append(paragraph('Its component extends to the context boundary.'));
-  $('clearSelection').hidden = false;
-  $('component').hidden = false;
-  $('component').dataset.id = road.component;
-  $('startClosure').hidden = false;
-  $('dependencyTools').hidden = !road.dependencies;
-  if (road.dependencies) {
-    $('side').value = String(road.chosenSide);
-    const sides = road.dependencies.flatMap((item, i) => [
-      ['Side ' + 'AB'[i] + ' · road length in study', km(item.reportMeters)],
-      ['Junctions in study / in context', item.reportJunctions + ' / ' + item.junctions],
-      ['Road length in working graph', km(item.totalMeters)],
-    ]);
-    const warning = road.dependencies.every(item => item.frontier > 0)
-      ? 'Both sides reach the context edge. This dependency may change with a wider graph.'
-      : 'The highlighted area shows the mapped streets on the selected side.';
-    $('sideValues').replaceChildren(metrics(sides), paragraph(warning, 'subtle'));
+function startDrawing() {
+  if (!state.atlas) return;
+  if (state.drawing) {
+    stopDrawing();
+    return;
   }
-  if (!state.showComponent) state.atlas.set('deps', road.depends);
+  ++state.queryEpoch;
+  searchBox(false);
+  state.drawing = [];
+  $('lasso').setAttribute('aria-pressed', 'true');
+  $('drawing').hidden = false;
+  $('panelContents').hidden = true;
+  setDescription();
+  opened(true);
+  updateDrawing();
 }
-
-function send(action, payload, primary = true) {
-  if (!state.worker) makeWorker();
-  const id = ++state.request;
-  if (primary) state.active = { id, action, payload };
-  else state.inspectionRequest = id;
-  state.worker.postMessage({ id, action, payload });
-  updateBusy();
+function stopDrawing() {
+  if (!state.drawing) return;
+  state.drawing = null;
+  $('lasso').setAttribute('aria-pressed', 'false');
+  $('drawing').hidden = true;
+  $('panelContents').hidden = false;
+  state.atlas.draftMode(false, [], () => {});
+  setDescription();
 }
-
-function makeWorker() {
-  state.worker = new Worker(new URL('./atlas-worker.mjs', import.meta.url), { type: 'module' });
-  state.worker.onmessage = ({ data }) => {
-    const { id, type, value } = data;
-    const active = state.active?.id === id ? state.active : null;
-    if (id !== state.inspectionRequest && !active) return;
-    if (type === 'progress') {
-      setStatus(value.label + '…', false, value.fraction);
-      return;
-    }
-    if (active) {
-      state.active = null;
-      updateBusy();
-    }
-    if (type === 'error') {
-      setStatus(value, true);
-      return;
-    }
-    if (type === 'inspect') {
-      renderInspection(value);
-      return;
-    }
-    if (type === 'component') {
-      if (state.showComponent) state.atlas.set('deps', value);
-      return;
-    }
-    if (type === 'study') {
-      state.study = value;
-      updateRoads(value.roads);
-      state.atlas.set('nodes', value.junctions);
-      state.atlas.locate(value.plan.report, value.plan.context);
-      const { plan, summary } = value;
-      setStatus(fmt(summary.sections) + ' street sections · ' + fmt(plan.buffer) + ' m context buffer');
-      if (['direction', 'movement'].includes(state.layer)) askRoutes();
-      applyLayer();
-      return;
-    }
-    if (type === 'routes') {
-      if (active.action === 'closure') {
-        state.scenario = value.comparison ? active.payload.section : null;
-        const road = state.roads.features.find(item => item.id === state.scenario);
-        state.atlas.set('closed', road ? collection([road]) : undefined);
-      }
-      setStatus(value.grid.used + ' sample locations · ' + value.baseline.pairs + ' eligible ordered pairs');
-      renderRoutes(value);
-      if (state.layer === 'direction' && (active.payload.band !== state.band || active.payload.bearing !== state.bearing)) askRoutes();
-    }
-  };
-  state.worker.onerror = event => {
-    state.active = null;
-    updateBusy();
-    setStatus(event.message || 'The analysis worker stopped. Try reselecting the area.', true);
-  };
+function routeOptions() {
+  const selected = $('band').value;
+  if (selected !== 'custom') return { band: Number(selected), custom: null };
+  const min = Number($('bandMin').value) * 1000;
+  const max = Number($('bandMax').value) * 1000;
+  if (!(min >= 250 && max > min && max <= 30000)) throw new Error('Enter a range with a minimum of 0.25 km and a maximum greater than the minimum.');
+  return { band: 2, custom: [min, max] };
 }
-
-function loadStudy() {
-  if (!state.atlas || !state.manifest) return;
-  if (state.active) {
-    state.worker.terminate();
-    state.worker = null;
+function askRoutes(action = 'routes', section = null) {
+  if (!state.study || state.busy || state.mode === 'physical') return;
+  try {
+    post(action, { ...routeOptions(), section, bearing: state.bearing, withRoads: true });
+  } catch (error) {
+    noteArea(error.message);
   }
+}
+function invalidate() {
+  state.worker?.terminate();
+  state.worker = null;
+  state.busy = null;
   state.study = null;
   state.routes = null;
   state.scenario = null;
   state.bearing = null;
+  state.atlas?.routes(null, state.layer, false);
+  $('analysisResults').replaceChildren();
+  $('compass').replaceChildren();
+  $('directionNote').textContent = '';
+  $('journey').textContent = '';
   $('scenario').hidden = true;
-  $('axisComparison').replaceChildren();
-  $('directionTable').tBodies[0].replaceChildren();
-  $('bearingDetail').textContent = '';
-  $('movement').replaceChildren();
-  clearSelection();
-  updateRoads(collection());
-  for (const id of ['nodes', 'samples', 'od', 'closed']) state.atlas.set(id);
-  state.atlas.locate(state.report);
-  const center = [(state.report[0] + state.report[2]) / 2, (state.report[1] + state.report[3]) / 2];
-  $('areaTitle').textContent = state.place.name;
-  const width = meters([state.report[0], center[1]], [state.report[2], center[1]]);
-  const height = meters([center[0], state.report[1]], [center[0], state.report[3]]);
-  $('areaCoordinates').textContent = coordinates(center) + ' · ' + fmt(width / 1000) + ' × ' + fmt(height / 1000) + ' km';
-  setStatus('Preparing study…');
-  send('study', { report: state.report, manifest: state.manifest, options: {
-    mode: state.mode, subset: $('subset').value, tolls: $('tolls').checked, grid: Number($('grid').value),
-  } });
-  applyLayer();
+  $('closure').hidden = true;
+  $('roadDetail').querySelector('#loadDetail')?.remove();
+  $('cancel').hidden = true;
+  status(state.area ? 'Open Advanced Analysis or choose Directions or Movement.' : 'Choose an area to run detailed analysis.');
 }
-
-function setArea(place, view = null) {
-  if (!state.atlas) return;
-  const box = view || studyBox(place.point, Number($('size').value));
+function post(action, payload) {
+  if (!state.worker) {
+    state.worker = new Worker(new URL('./atlas-worker.mjs', import.meta.url), { type: 'module' });
+    state.worker.onmessage = receive;
+    state.worker.onerror = () => {
+      invalidate();
+      state.pauseAnalysis = true;
+      noteArea('The analysis could not finish. Explore is still available.');
+    };
+  }
+  state.busy = { id: ++state.request, action, payload };
+  $('cancel').hidden = false;
+  status(action === 'study' ? 'Preparing the selected area…' : 'Calculating sampled journeys…');
+  state.worker.postMessage(state.busy);
+}
+function receive({ data }) {
+  const active = state.busy;
+  if (active?.id !== data.id) return;
+  const { type, value } = data;
+  if (type === 'progress') {
+    status(value.label + '…', value.fraction);
+    return;
+  }
+  state.busy = null;
+  $('cancel').hidden = true;
+  if (type === 'error') {
+    status(value);
+    noteArea(value);
+    return;
+  }
+  if (type === 'study') {
+    state.study = value;
+    status('Study ready.');
+    if (['directions', 'movement'].includes(state.layer)) askRoutes();
+  } else if (type === 'routes') {
+    state.routes = value;
+    if (active.action === 'closure') state.scenario = value.comparison
+      ? state.study.roads.features.find(road => road.id === active.payload.section)?.properties.name : null;
+    status('Sampled journeys calculated.');
+    if (active.payload.bearing !== state.bearing && state.layer === 'directions') askRoutes();
+  }
+  renderAnalysis();
+  refreshLayer();
+  refreshRoadLoad();
+}
+function renderAnalysis() {
+  const results = $('analysisResults');
+  const { study, routes } = state;
+  results.replaceChildren();
+  if (!study) return;
+  const topology = study.summary;
+  results.append(metrics([
+    ['Road length within the outline', fmt(topology.kilometers) + ' km'],
+    ['Mapped junctions', fmt(topology.junctions)],
+    ['Connected components in working graph', fmt(topology.components)],
+    ['Largest component by length', pct(topology.largestComponentShare)],
+    ['Working-graph margin', fmt(study.plan.buffer) + ' m'],
+  ]));
+  if (topology.frontierComponents) {
+    results.append(el('p', topology.frontierComponents + ' component(s) touch the working boundary. Some connections may continue beyond it.', 'subtle'));
+  }
+  if (!routes) {
+    if (state.mode !== 'physical') {
+      const button = el('button', 'Calculate sampled journeys');
+      button.onclick = () => askRoutes();
+      results.append(button);
+    }
+    return;
+  }
+  const { baseline, grid, cardinal, diagonal, bins } = routes;
+  results.append(metrics([
+    ['Sampled locations', grid.used + ' of ' + (grid.size ** 2 - grid.outside)],
+    ['Reachable directed journeys', baseline.connected + ' / ' + baseline.pairs],
+    ['Mean directness', pct(baseline.directness)],
+  ]));
+  if (state.layer === 'directions') {
+    const compare = (names, row) => row.results
+      ? names.map((name, i) => name + ' ' + pct(row.results[i].directness)).join(' · ') + ' across ' + row.strata + ' matched ranges'
+      : 'Too few comparable pairs for ' + names.join(' and ');
+    results.append(el('p', compare(['N–S', 'E–W'], cardinal), 'subtle'),
+      el('p', compare(['NE–SW', 'NW–SE'], diagonal), 'subtle'));
+    const table = el('table');
+    const headers = table.createTHead().insertRow();
+    for (const heading of ['Bearing', 'Reach', 'Directness', 'Median ×', 'P90 ×']) headers.append(el('th', heading));
+    const body = table.createTBody();
+    for (const row of bins) {
+      const output = body.insertRow();
+      for (const value of [row.name, row.pairs ? row.connected + '/' + row.pairs : 'No pairs',
+        pct(row.directness), fmt(row.medianCircuity), fmt(row.p90Circuity)]) output.insertCell().textContent = value;
+    }
+    results.append(table);
+  }
+  if (routes.comparison) {
+    const { comparison, after } = routes;
+    $('loss').textContent = (state.scenario ? state.scenario + ' · ' : '') +
+      comparison.lost + ' journeys lost a route. ' + comparison.detoured + ' now take a longer route.' +
+      (comparison.meanDetour !== null ? ' Average extra distance ' + km(comparison.meanDetour) + '.' : '');
+    results.append(metrics([['Reachable after closure', after.connected + ' / ' + after.pairs],
+      ['Directness among still-reachable pairs', comparison.matchedDirectness.map(pct).join(' → ')]]));
+  }
+  renderDirections();
+}
+function renderDirections() {
+  const routes = state.routes;
+  if (!routes) return;
+  const compass = $('compass');
+  compass.replaceChildren();
+  const enough = routes.bins.filter(row => row.pairs >= 5).sort((a, b) => (b.directness ?? 0) - (a.directness ?? 0));
+  $('directionNote').textContent = routes.cardinal.results
+    ? 'Distance-matched directness is ' + pct(routes.cardinal.results[0].directness) + ' N–S and ' + pct(routes.cardinal.results[1].directness) + ' E–W.'
+    : enough.length ? 'Select a bearing to see an example. This band has limited comparable directions.'
+      : 'Too few sampled journeys in this distance range.';
+  routes.bins.forEach((row, i) => {
+    const button = el('button');
+    button.setAttribute('aria-label', row.name + (row.pairs ? ' with ' + row.pairs + ' sampled pairs' : ', no sampled pairs'));
+    button.setAttribute('aria-pressed', String(i === state.bearing));
+    button.disabled = !row.pairs;
+    button.append(el('span', ARROWS[i] + '\uFE0E', 'bearing-arrow'), el('span', row.name), el('small', pct(row.share)));
+    button.onclick = () => {
+      state.bearing = i === state.bearing ? null : i;
+      askRoutes();
+    };
+    compass.append(button);
+  });
+  const journey = routes.example;
+  $('journey').textContent = journey ? journey.name + ' example · ' + km(journey.distance) + ' by street, ' +
+    km(journey.straight) + ' straight line' : state.bearing !== null ? 'No reachable journey in this direction and range.' : '';
+}
+function matchingSections(feature = state.picked) {
+  if (!feature || !state.study) return [];
+  const props = feature.properties;
+  const offset = props.o;
+  const last = props.end;
+  return state.study.roads.features.filter(road => road.properties.way === props.way &&
+    road.properties.first <= last && road.properties.last >= offset);
+}
+function refreshRoadLoad() {
+  const button = $('closure');
+  const sections = matchingSections();
+  button.hidden = !sections.length || state.mode === 'physical';
+  $('roadDetail').querySelector('#loadDetail')?.remove();
+  if (state.layer !== 'movement' || !state.routes?.roads || !sections.length) return;
+  const ids = new Set(sections.map(section => section.id));
+  const matches = state.routes.roads.features.filter(section => ids.has(section.id));
+  if (!matches.length) return;
+  const peak = Math.max(...matches.map(section => section.properties.load));
+  const change = state.routes.comparison ? Math.max(...matches.map(section => section.properties.after)) : null;
+  const detail = el('p', fmt(peak) + ' sampled journeys through the busiest part' +
+    (change !== null ? ' · ' + fmt(change) + ' after closure.' : '.'), 'subtle');
+  detail.id = 'loadDetail';
+  $('roadDetail').append(detail);
+}
+function clearRoad() {
+  ++state.inspectEpoch;
+  state.picked = null;
+  state.impact = null;
+  state.side = 0;
+  state.atlas?.showImpact(null);
+  state.atlas?.set('picked');
+  $('roadTitle').textContent = 'Explore the streets';
+  $('roadDetail').replaceChildren(el('p', 'Tap a road to see what it connects and who can use it.', 'subtle'));
+  for (const id of ['clearRoad', 'closure', 'swapSide']) $(id).hidden = true;
+}
+function accessText(record, key, props) {
+  const kind = record[2], attr = record[5] || {};
+  if (key === 'p') {
+    if (props.w && props.c) return 'Mapped for walking and public car travel.';
+    if (props.w) return 'Mapped for walking. Public car travel is excluded.';
+    if (props.c) return 'Mapped for car travel. Public walking is excluded.';
+    return 'Mapped street with limited public access.';
+  }
+  if (props[key]) return key === 'w' ? 'Included in the modeled walking network.' : 'Included in the modeled car network.';
+  const access = key === 'w' ? attr.foot || attr.access : attr.motorcar || attr.motor_vehicle || attr.vehicle || attr.access;
+  if (access === 'private') return 'OSM tags this road as private for this mode.';
+  if (access === 'destination') return 'OSM tags this as destination access. Public through-travel is excluded.';
+  if (access) return 'Excluded by the mapped access rule ' + access + '.';
+  if (key === 'n' && props.c) return 'A tagged toll road excluded by your toll setting.';
+  if (props.w) return 'A pedestrian connection. The car network excludes it.';
+  return (kind === 'service' ? 'Service road' : 'This infrastructure') + ' falls outside the modeled public network for this mode.';
+}
+function showSide() {
+  $('roadDetail').querySelector('#dependencyDetail')?.remove();
+  if (!state.impact) return;
+  const [,,,,, branch, core, j1, j2, frontier] = state.impact;
+  const detail = el('div');
+  detail.id = 'dependencyDetail';
+  if (state.side === 0) {
+    detail.append(el('p', 'This group of streets relies on one connection to the wider mapped network.'));
+  } else {
+    detail.append(el('p', 'This is the other connected side of the same cut.'));
+  }
+  const length = (state.side === 0 ? branch : core) / 10;
+  detail.append(el('p', km(length) + ' of mapped roads · ' + (state.side === 0 ? j1 : j2) + ' junctions.', 'subtle'));
+  if (frontier & (state.side ? 2 : 1)) {
+    detail.append(el('p', 'This side reaches the extract boundary. Connections beyond it may affect the result.', 'subtle'));
+  }
+  $('roadDetail').prepend(detail);
+  $('swapSide').hidden = false;
+  $('swapSide').textContent = state.side ? 'Show dependent side' : 'Show the other side';
+  refreshLayer();
+}
+function cachedRecord(path) {
+  if (!state.inspection.has(path)) {
+    if (state.inspection.size >= 24) state.inspection.delete(state.inspection.keys().next().value);
+    state.inspection.set(path, jsonData(path).catch(error => {
+      state.inspection.delete(path);
+      throw error;
+    }));
+  }
+  return state.inspection.get(path);
+}
+async function inspect(feature) {
+  clearRoad();
+  if (!feature) return;
+  state.picked = feature;
+  const epoch = state.inspectEpoch;
+  opened(true);
+  $('clearRoad').hidden = false;
+  const props = feature.properties;
+  const key = mode();
+  const title = $('roadTitle'), detail = $('roadDetail');
+  if (feature.layer.id === 'barriers') {
+    title.textContent = props.f & 8 ? 'Mapped gate' : 'Mapped barrier';
+    detail.replaceChildren(el('p', 'Walking ' + (props.f & 2 ? 'through-access blocked' : 'through-access modeled') +
+      ' · Car ' + (props.f & 1 ? 'through-access blocked' : 'through-access modeled') + '.', 'subtle'));
+    if (props.f & 4) detail.append(el('p', 'Access tags are incomplete or conditional.', 'subtle'));
+    return;
+  }
+  if (feature.layer.id === 'junctions') {
+    title.textContent = 'Street junction';
+    detail.replaceChildren(el('p', props[key] + ' connected street segments in the current mode.', 'subtle'));
+    return;
+  }
+  title.textContent = props.name || 'Mapped street';
+  detail.replaceChildren(el('p', 'Reading street information…', 'subtle'));
+  const { geometry } = feature;
+  state.atlas.set('picked', collection([{ type: 'Feature', geometry, properties: {} }]));
+  const cat = props[key] || 0;
+  const cut = cat >= 3 ? props[key + 'x'] : props[key + 'g'] || props[key + 'x'];
   try {
-    if (state.manifest) planStudy(box, state.manifest);
-  } catch (error) {
-    setStatus(error.message, true);
-    return;
+    const record = (await cachedRecord('./explore/ways/' + Math.floor(props.r / 4096) + '.json.gz'))[props.r % 4096];
+    if (epoch !== state.inspectEpoch) return;
+    title.textContent = record[1] || record[2].replaceAll('_', ' ');
+    const [width, carriageway, estimated] = record[6];
+    const tags = record[5] || {};
+    detail.replaceChildren(el('p', accessText(record, key, props), 'subtle'));
+    if (cat === 1) detail.append(el('p', 'This street is part of a loop.', 'subtle'));
+    if (tags.access === 'private' || tags.access === 'destination') detail.append(el('p', 'OSM access tag · ' + tags.access, 'subtle'));
+    if (props.f & 32) detail.append(el('p', 'Mapped access is uncertain or conditional here.', 'subtle'));
+    const widths = [width && 'Recorded ' + fmt(width) + ' m', carriageway && 'Carriageway ' + fmt(carriageway) + ' m',
+      estimated && 'Estimated ' + fmt(estimated) + ' m'].filter(Boolean);
+    detail.append(el('p', widths.length ? widths.join(' · ') : 'Physical width unknown.', 'subtle'));
+    if (Object.keys(tags).length) {
+      const advanced = el('details');
+      advanced.append(el('summary', 'Road tags'), metrics(Object.entries(tags).filter(([k]) => k !== 'width' && k !== 'est_width')
+        .map(([k, v]) => [k === 'maxwidth' ? 'Legal width limit' : k.replaceAll(':', ' · '), v])));
+      detail.append(advanced);
+    }
+    const link = el('a', 'OpenStreetMap way ' + record[0]);
+    link.href = 'https://www.openstreetmap.org/way/' + record[0];
+    link.target = '_blank';
+    link.rel = 'noopener';
+    detail.append(link);
+    refreshRoadLoad();
+    if (cut && state.layer === 'dependency') {
+      const cuts = await cachedRecord('./explore/cuts/' + key + '/' + Math.floor(cut / 4096) + '.json.gz');
+      if (epoch !== state.inspectEpoch) return;
+      state.impact = cuts.find(row => row[0] === cut);
+      showSide();
+    }
+  } catch {
+    if (epoch === state.inspectEpoch) detail.append(el('p', 'Some street details could not be loaded.', 'subtle'));
   }
-  state.place = place;
-  state.report = box;
-  const width = Math.max(meters([box[0], box[1]], [box[2], box[1]]), meters([box[0], box[1]], [box[0], box[3]])) / 1000;
-  $('band').value = String(width < 1.1 ? 0 : width < 2.6 ? 1 : width < 5.1 ? 2 : 3);
-  state.band = Number($('band').value);
-  if (!view) state.atlas.fit(state.report, state.open);
-  loadStudy();
 }
-
-function askRoutes() {
-  if (!state.study || state.active) return;
-  send('routes', { band: state.band, bearing: state.bearing, withRoads: !state.routes?.roads });
-}
-
-function selectOnMap(type, id) {
-  if (!state.study || !state.worker) return;
-  clearSelection();
-  if (mobile) setOpen(true);
-  if (type === 'junctions') {
-    const junction = state.study.junctions.features.find(feature => feature.id === id);
-    if (!junction) return;
-    $('selectionTitle').textContent = 'Street junction';
-    $('selectionText').textContent = 'Degree ' + junction.properties.degree + ' · ' +
-      (junction.properties.cut ? 'Articulation junction in this working graph.' : 'Removing this junction keeps the other nodes in its component connected.');
-    $('clearSelection').hidden = false;
-    return;
-  }
-  state.selected = id;
-  const road = state.roads.features.find(feature => feature.id === id);
-  if (!road) return;
-  $('selectionTitle').textContent = road.properties.name || 'Selected street';
-  $('selectionText').textContent = 'Checking this street connection…';
-  state.atlas.set('selection', collection([road]));
-  send('inspect', { section: id }, false);
-}
-
 function bind() {
-  $('panelToggle').onclick = () => setOpen(!state.open);
+  $('panelToggle').onclick = () => opened(!state.open);
   $('methodOpen').onclick = () => $('method').showModal();
   $('methodClose').onclick = () => $('method').close();
-  $('method').onclick = event => { if (event.target === $('method')) $('method').close(); };
-  $('size').onchange = () => setArea(state.place);
-  $('mapCenter').onclick = () => state.atlas?.fit(state.report, state.open);
-  $('applyArea').onclick = () => {
-    if (state.atlas) setArea({ name: 'Custom study area', point: state.atlas.map.getCenter().toArray() });
-  };
-  $('useExtent').onclick = () => {
-    if (!state.atlas) return;
-    const map = state.atlas.map;
-    const view = map.getBounds();
-    setArea({ name: 'Map view', point: map.getCenter().toArray() }, [view.getWest(), view.getSouth(), view.getEast(), view.getNorth()]);
-  };
-  for (const place of PLACES) {
-    const option = document.createElement('option');
-    option.value = place.name;
-    option.label = place.detail;
-    $('locations').append(option);
-  }
   $('search').onsubmit = event => {
     event.preventDefault();
-    const query = $('place').value.trim().toLowerCase();
-    const pair = query.split(/[\s,]+/).map(Number);
-    const place = PLACES.find(item => item.name.toLowerCase() === query)
-      || PLACES.find(item => item.name.toLowerCase().includes(query) || item.detail.toLowerCase() === query);
-    if (place) setArea(place);
-    else if (pair.length === 2 && pair.every(Number.isFinite)) {
-      setArea({ name: 'Custom coordinates', point: [pair[1], pair[0]] });
-    } else setStatus('Choose a listed place or enter latitude, longitude.', true);
+    const result = state.searchRows[state.selectedSearch];
+    if (result) void pickArea(result);
   };
-  for (const mode of ['car', 'walk']) {
-    $(mode).onclick = () => {
-      if (state.mode === mode) return;
-      state.mode = mode;
-      $('car').setAttribute('aria-pressed', mode === 'car');
-      $('walk').setAttribute('aria-pressed', mode === 'walk');
-      $('tollSetting').hidden = mode !== 'car';
-      loadStudy();
-    };
-  }
-  for (const id of ['tolls', 'subset', 'grid']) $(id).onchange = loadStudy;
+  $('place').onfocus = renderSearch;
+  $('place').oninput = renderSearch;
+  $('place').onblur = () => setTimeout(() => searchBox(false), 120);
+  $('place').onkeydown = event => {
+    if (event.key === 'Escape') {
+      searchBox(false);
+    } else if (['ArrowDown', 'ArrowUp'].includes(event.key) && state.searchRows.length) {
+      event.preventDefault();
+      const change = event.key === 'ArrowDown' ? 1 : -1;
+      state.selectedSearch = (state.selectedSearch + change + state.searchRows.length) % state.searchRows.length;
+      [...$('locations').children].forEach((row, i) => row.setAttribute('aria-selected', String(i === state.selectedSearch)));
+      $('place').setAttribute('aria-activedescendant', 'area-choice-' + state.selectedSearch);
+    }
+  };
+  $('lasso').onclick = startDrawing;
+  $('drawUndo').onclick = () => { state.drawing.pop(); updateDrawing(); };
+  $('drawCancel').onclick = stopDrawing;
+  $('drawConfirm').onclick = () => {
+    try {
+      const geometry = lassoPolygon(state.drawing);
+      stopDrawing();
+      chooseBoundary({ name: 'Custom area', geometry });
+    } catch (error) {
+      $('drawStatus').textContent = error.message;
+    }
+  };
+  $('clearArea').onclick = () => {
+    ++state.queryEpoch;
+    chooseBoundary(null);
+  };
+  $('clearRoad').onclick = clearRoad;
+  $('swapSide').onclick = () => { state.side = 1 - state.side; showSide(); };
   $('layer').onchange = () => {
     state.layer = $('layer').value;
-    applyLayer();
-    if (['direction', 'movement'].includes(state.layer)) askRoutes();
+    state.pauseAnalysis = false;
+    refreshLayer();
+    if (state.picked) void inspect(state.picked);
+    ensureAreaAnalysis();
+    renderAnalysis();
   };
-  $('band').onchange = () => {
-    state.band = Number($('band').value);
-    state.bearing = null;
+  $('hierarchy').onchange = refreshLayer;
+  $('sampleToggle').onchange = refreshLayer;
+  $('advanced').ontoggle = () => {
+    if ($('advanced').open) {
+      state.pauseAnalysis = false;
+      ensureAreaAnalysis();
+    }
+  };
+  const changeOptions = () => {
+    invalidate();
+    state.pauseAnalysis = false;
+    refreshLayer();
+    ensureAreaAnalysis();
+    if (state.picked) void inspect(state.picked);
+  };
+  for (const button of document.querySelectorAll('[data-mode]')) button.onclick = () => {
+    state.mode = button.dataset.mode;
+    changeOptions();
+  };
+  for (const id of ['tolls', 'subset', 'grid']) $(id).onchange = changeOptions;
+  for (const id of ['band', 'bandMin', 'bandMax']) $(id).onchange = () => {
+    $('customBand').hidden = $('band').value !== 'custom';
     askRoutes();
   };
-  $('clearSelection').onclick = clearSelection;
-  $('side').onchange = () => {
-    if (state.selected === null) return;
-    state.showComponent = false;
-    $('component').textContent = 'Show component';
-    send('inspect', { section: state.selected, side: Number($('side').value) }, false);
+  $('closure').onclick = () => {
+    const selected = matchingSections()[0];
+    if (selected) askRoutes('closure', selected.id);
+    else noteArea('Choose a road inside the study area.');
   };
-  $('component').onclick = () => {
-    state.showComponent = !state.showComponent;
-    $('component').textContent = state.showComponent ? 'Show dependency only' : 'Show component';
-    if (state.showComponent) send('component', { component: Number($('component').dataset.id) }, false);
-    else send('inspect', { section: state.selected }, false);
-  };
-  $('startClosure').onclick = () => {
-    if (state.selected === null || state.active) return;
-    send('closure', { section: state.selected, band: state.band, bearing: null });
-  };
-  $('resetScenario').onclick = () => send('closure', { section: null, band: state.band, bearing: null });
+  $('resetScenario').onclick = () => askRoutes('closure', null);
   $('cancel').onclick = () => {
-    const running = state.active?.action;
-    state.worker?.terminate();
-    state.worker = null;
-    state.active = null;
-    state.study = null;
-    state.routes = null;
-    state.scenario = null;
-    clearSelection();
-    updateRoads(collection());
-    for (const id of ['nodes', 'samples', 'od', 'closed']) state.atlas.set(id);
-    $('scenario').hidden = true;
-    $('axisComparison').replaceChildren();
-    $('directionTable').tBodies[0].replaceChildren();
-    $('bearingDetail').textContent = '';
-    $('movement').replaceChildren();
-    applyLayer();
-    setStatus((running === 'study' ? 'Study' : 'Routing') + ' canceled. Use Recenter to rerun this study.');
-    updateBusy();
+    invalidate();
+    state.pauseAnalysis = true;
+    noteArea('Analysis canceled. The selected boundary is still visible.');
   };
 }
-
-async function json(url) {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(url + ' returned HTTP ' + response.status);
-  return response.json();
-}
-
 async function start() {
   bind();
-  setOpen(!mobile);
+  refreshLayer();
   try {
-    const [region, streetIndex] = await Promise.all([json('./region.json'), json('./streets/index.json')]);
-    state.atlas = await openAtlas($('map'), region, streetIndex, selectOnMap);
-    state.atlas.fit(state.report, state.open);
-    state.atlas.map.on('zoomend', applyLayer);
-    state.manifest = await json('./atlas-data/index.json');
-    if (state.manifest.schema !== 1) throw new Error('Unsupported OSM tile version.');
-    const dates = [...new Set(state.manifest.sources.map(source => source.timestamp?.slice(0, 10)).filter(Boolean))];
-    $('source').textContent = 'OpenStreetMap · ODbL 1.0 · ' + (dates.join(' / ') || 'snapshot date unavailable') +
-      '. Distance-based routing for public through-travel. See Method for access rules and limitations.';
-    $('mapCenter').onclick = () => {
-      state.atlas.fit(state.report, state.open);
-      if (!state.study && !state.active) loadStudy();
-    };
-    setArea(PLACES[0]);
+    const [region, context, geographies, tiles, manifest] = await Promise.all([
+      jsonData('./region.json'), jsonData('./geography/context.json.gz'), jsonData('./geography/index.json.gz'),
+      jsonData('./explore/tiles.json.gz'), jsonData('./atlas-data/index.json'),
+    ]);
+    state.index = geographies.areas;
+    state.byId = new Map(state.index.map(area => [area.id, area]));
+    state.manifest = manifest;
+    const dates = [...new Set(manifest.sources.map(source => source.timestamp?.slice(0, 10)).filter(Boolean))];
+    $('sources').textContent = '© OpenStreetMap contributors · ODbL 1.0 · ' + dates.join(', ') + '. Search uses OSM administrative relations.';
+    state.atlas = await openAtlas($('map'), region, context, geographies, tiles, {
+      draw(point) {
+        if (state.drawing.length >= 100) return;
+        state.drawing.push(point);
+        updateDrawing();
+      },
+      pick: inspect,
+    });
+    refreshLayer();
   } catch (error) {
-    setStatus('Atlas unavailable: ' + error.message, true);
-    if (mobile) setOpen(true);
+    toast('The atlas could not open. ' + error.message);
   }
 }
-
-void start();
+state.ready = start();

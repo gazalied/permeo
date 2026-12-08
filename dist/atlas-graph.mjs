@@ -1,11 +1,12 @@
 import { meters } from './engine.mjs';
+import { compileRegion, geometryBounds, insideBox } from './study-region.mjs';
 
 const M_PER_DEGREE = 111195.08;
 export const MAX_STUDY_METERS = 16000;
 export const MAX_SEGMENTS = 220000;
 export const MAX_TILE_BYTES = 22000000;
 
-export const inside = ([x, y], [w, s, e, n]) => x >= w && x <= e && y >= s && y <= n;
+export const inside = insideBox;
 export const majorRoad = kind => /^(motorway|trunk|primary|secondary|tertiary)(_link)?$/.test(kind);
 export const degreesAt = latitude => [M_PER_DEGREE * Math.cos(latitude * Math.PI / 180), M_PER_DEGREE];
 
@@ -15,15 +16,16 @@ export function studyBox([x, y], kilometers) {
 }
 
 export function planStudy(report, manifest) {
-  if (report.length !== 4 || !report.every(Number.isFinite)) throw new Error('Invalid study boundary.');
-  const [w, s, e, n] = report;
+  const bounds = geometryBounds(report);
+  if (bounds.length !== 4 || !bounds.every(Number.isFinite)) throw new Error('Invalid study boundary.');
+  const [w, s, e, n] = bounds;
   const width = meters([w, (s + n) / 2], [e, (s + n) / 2]);
   const height = meters([w, s], [w, n]);
-  if (w >= e || s >= n || Math.min(width, height) < 400 || Math.max(width, height) > MAX_STUDY_METERS) {
-    throw new Error('Choose an area measuring 0.4–16 km on each side.');
+  if (w >= e || s >= n || Math.max(width, height) > MAX_STUDY_METERS) {
+    throw new Error('Interactive analysis supports areas up to 16 km across. The selected boundary is still available to explore.');
   }
   if (!inside([w, s], manifest.bounds) || !inside([e, n], manifest.bounds)) {
-    throw new Error('The study boundary extends beyond the available Jabodetabek extract.');
+    throw new Error('Part of this area lies beyond the OSM extract. Interactive results require full coverage; the entire boundary remains visible.');
   }
   const buffer = Math.round(Math.max(900, Math.min(2600, Math.max(width, height) * 0.25)));
   const [dx, dy] = degreesAt((s + n) / 2).map(value => buffer / value);
@@ -43,7 +45,7 @@ export function planStudy(report, manifest) {
     }
   }
   if (bytes > MAX_TILE_BYTES) throw new Error('This window exceeds the download budget. Choose a smaller area.');
-  return { report, context, requested, buffer, keys, bytes, limited: requested.some((value, i) => value !== context[i]) };
+  return { report, bounds, context, requested, buffer, keys, bytes, limited: requested.some((value, i) => value !== context[i]) };
 }
 
 // Liang–Barsky clipping. Keeping original node IDs prevents a clipped road from
@@ -64,19 +66,25 @@ export function clipSegment(a, b, box) {
   return [start, end];
 }
 
+export function clippedReportParts(a, b, region) {
+  const clip = clipSegment(a, b, region.bounds);
+  return region.intervals ? region.intervals(a, b, clip) : clip ? [clip] : [];
+}
+
 export function buildGraph(tiles, manifest, plan, options) {
-  if (!['car', 'walk'].includes(options.mode) || !['all', 'local', 'major'].includes(options.subset)) {
+  if (!['car', 'walk', 'physical'].includes(options.mode) || !['all', 'local', 'major'].includes(options.subset)) {
     throw new Error('Invalid network settings.');
   }
   const shift = options.mode === 'car' ? 0 : 2;
-  const block = options.mode === 'car' ? 1 : 2;
+  const block = options.mode === 'physical' ? 0 : options.mode === 'car' ? 1 : 2;
+  const region = compileRegion(plan.report);
   const segments = new Map();
   const scale = manifest.coordinateScale;
   for (const [nodes, ways, segmentsInTile] of tiles) {
     for (let i = 0; i < segmentsInTile.length; i += 4) {
       const way = ways[segmentsInTile[i + 2]];
       const [id, , kind, flags] = way;
-      const direction = (flags >> shift) & 3;
+      const direction = options.mode === 'physical' ? 3 : (flags >> shift) & 3;
       if (!direction || options.mode === 'car' && !options.tolls && (flags & 16)) continue;
       if (options.subset !== 'all' && majorRoad(kind) !== (options.subset === 'major')) continue;
       const offset = segmentsInTile[i + 3];
@@ -113,12 +121,12 @@ export function buildGraph(tiles, manifest, plan, options) {
     const [from, to] = clipped;
     const start = from > 0 ? at(a, b, from) : a;
     const end = to < 1 ? at(a, b, to) : b;
-    const clip = clipSegment(start, end, plan.report);
+    const reportParts = clippedReportParts(start, end, region);
     const length = Math.max(0.001, meters(start, end));
     edges.push({
       a: intern(first, start, key, 0, from > 0), b: intern(last, end, key, 1, to < 1),
       length, direction, way: way[0], offset, name: way[1], kind: way[2], flags: way[3], level: way[4],
-      reportLength: clip ? length * (clip[1] - clip[0]) : 0,
+      reportParts, reportLength: length * reportParts.reduce((sum, [from, to]) => sum + to - from, 0),
     });
   }
   return indexGraph(nodes, edges);
@@ -267,6 +275,7 @@ export function streetSections(graph) {
 export function dependency(graph, section, report) {
   const { nodes, edges, offsets, incident } = graph;
   const cut = new Set(section.segments);
+  const region = compileRegion(report);
   const ends = [section.path[0], section.path.at(-1)];
   function search(root) {
     const found = new Uint8Array(nodes.length);
@@ -284,7 +293,7 @@ export function dependency(graph, section, report) {
       frontier += Number(Boolean(nodes[u].frontier));
       if (degree(graph, u) >= 3) {
         junctions++;
-        if (inside(nodes[u].point, report)) reportJunctions++;
+        if (region.contains(nodes[u].point)) reportJunctions++;
       }
       for (let j = offsets[u]; j < offsets[u + 1]; j++) {
         const id = incident[j];

@@ -19,7 +19,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -32,13 +32,31 @@ jobs:
         run: |
           node tools/test.mjs
           node tools/test-atlas.mjs
+          node tools/test-polygons.mjs
           node tools/validate.mjs
       - name: Build original-node OSM tiles
         run: |
-          python -m pip install osmium==4.3.2
+          python -m pip install osmium==4.3.2 shapely==2.1.2 numpy==2.3.5 orjson==3.11.5 mapbox-vector-tile==2.2.0
           python tools/test-preprocess.py
           bash tools/fetch-atlas.sh
-          python tools/build-atlas.py .cache/atlas-source/{banten,jakarta,west_java}.osm.pbf
+          python tools/build-atlas.py .cache/atlas-source/{banten,jakarta,west_java}.osm.pbf --physical .cache/physical
+      - name: Build searchable geography and continuous dependency tiles
+        run: |
+          python tools/build-geography.py .cache/atlas-source/{jakarta,banten,west_java}.osm.pbf
+          g++ -std=c++17 -O3 -Wall -Wextra tools/dependency-atlas.cpp -o .cache/dependency-atlas
+          python tools/test-dependency.py .cache/dependency-atlas
+          .cache/dependency-atlas .cache/physical
+          if [ ! -r /usr/include/sqlite3.h ] || [ ! -r /usr/include/zlib.h ]; then
+            sudo apt-get update -qq
+            sudo apt-get install --no-install-recommends -y libsqlite3-dev zlib1g-dev
+          fi
+          git clone --depth 1 --branch 2.79.0 https://github.com/felt/tippecanoe.git .cache/tippecanoe
+          test "$(git -C .cache/tippecanoe rev-parse HEAD)" = 68ab8dcc229f95b8b25877697d5e8d66783af503
+          make -C .cache/tippecanoe -j2 tippecanoe
+          python tools/package-atlas.py --source .cache/physical --tippecanoe .cache/tippecanoe/tippecanoe
+          bash tools/fetch-glyphs.sh
+      - name: Verify published atlas assets
+        run: python tools/check-atlas-assets.py
       - name: Verify real studies
         run: node tools/check-real.mjs > "${RUNNER_TEMP}/permeo-real-results.json"
       - name: Archive study verification
